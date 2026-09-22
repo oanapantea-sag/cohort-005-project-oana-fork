@@ -7,7 +7,6 @@ import {
   uniqueIndex,
   type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
-import type { NotificationCategory } from "~/lib/notification-kinds";
 
 export enum UserRole {
   Student = "student",
@@ -41,24 +40,6 @@ export enum RefundStatus {
 export enum TeamMemberRole {
   Admin = "admin",
   Member = "member",
-}
-
-/** One per Knock workflow. See the Notification catalogue in PRD #22. */
-export enum NotificationKind {
-  RefundRequested = "refund_requested",
-  RefundApproved = "refund_approved",
-  RefundDeclined = "refund_declined",
-  Enrollment = "enrollment",
-  SeatClaimed = "seat_claimed",
-  CommentReply = "comment_reply",
-  LessonComment = "lesson_comment",
-  FirstRating = "first_rating",
-}
-
-export enum NotificationStatus {
-  Pending = "pending",
-  Sent = "sent",
-  Failed = "failed",
 }
 
 // ─── Tables ───
@@ -394,49 +375,45 @@ export const videoWatchEvents = sqliteTable("video_watch_events", {
     .$defaultFn(() => new Date().toISOString()),
 });
 
-// Notifications still to send to Knock, and a record of those sent. Written in
-// the same transaction as the event that causes them. See docs/adr/0014.
-export const notificationOutbox = sqliteTable(
-  "notification_outbox",
+export const bookmarks = sqliteTable(
+  "bookmarks",
   {
-    // A random UUID, also sent to Knock as the Idempotency-Key.
-    id: text("id")
-      .primaryKey()
-      .$defaultFn(() => crypto.randomUUID()),
-    kind: text("kind").notNull().$type<NotificationKind>(),
-    // Derived from the event, e.g. `refund_decided:<refundId>`. Unique, so an
-    // event can't be queued twice.
-    eventKey: text("event_key").notNull(),
-    recipientId: integer("recipient_id")
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id")
       .notNull()
       .references(() => users.id),
-    actorId: integer("actor_id")
+    lessonId: integer("lesson_id")
       .notNull()
-      .references(() => users.id),
-    // The Feed data, captured when the event happened.
-    category: text("category").notNull().$type<NotificationCategory>(),
-    actorName: text("actor_name").notNull(),
-    text: text("text").notNull(),
-    excerpt: text("excerpt"),
-    courseTitle: text("course_title").notNull(),
-    url: text("url").notNull(),
-    status: text("status")
-      .notNull()
-      .$type<NotificationStatus>()
-      .default(NotificationStatus.Pending),
-    attempts: integer("attempts").notNull().default(0),
-    nextAttemptAt: text("next_attempt_at").notNull(),
-    lastError: text("last_error"),
+      .references(() => lessons.id),
     createdAt: text("created_at")
       .notNull()
       .$defaultFn(() => new Date().toISOString()),
-    sentAt: text("sent_at"),
   },
   (table) => [
-    uniqueIndex("notification_outbox_event_key_unique").on(table.eventKey),
-    index("notification_outbox_status_next_idx").on(
-      table.status,
-      table.nextAttemptAt
-    ),
+    uniqueIndex("bookmarks_user_lesson_unique").on(table.userId, table.lessonId),
+  ]
+);
+
+export const notes = sqliteTable(
+  "notes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id),
+    lessonId: integer("lesson_id")
+      .notNull()
+      .references(() => lessons.id),
+    // Plain text, capped on write. Never rendered as Markdown.
+    body: text("body").notNull(),
+    createdAt: text("created_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+    updatedAt: text("updated_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+  },
+  (table) => [
+    uniqueIndex("notes_user_lesson_unique").on(table.userId, table.lessonId),
   ]
 );
