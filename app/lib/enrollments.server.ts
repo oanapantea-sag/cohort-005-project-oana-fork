@@ -1,236 +1,129 @@
+import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
+import * as schema from "~/db/schema";
 import { and, eq } from "drizzle-orm";
-import type { Db, Tx } from "~/db";
+import { courses, enrollments } from "~/db/schema";
 import {
-  coupons,
-  courses,
-  enrollments,
-  NotificationKind,
-  purchases,
-} from "~/db/schema";
-import { nameOf, queueNotifications } from "~/lib/notifications.server";
-import { getSeatAvailability } from "~/lib/refunds.server";
+  sendSafely,
+  findNotificationPerson,
+  type Notifications,
+} from "~/lib/notifications.server";
 
 // ─── Enrollments ───
-// The two ways a Student gains an Enrollment: an Individual Purchase, or
-// claiming a Seat on a Team Licence. See GLOSSARY.md.
+// Giving a Student an Enrollment on a course, whether it came from an
+// Individual Purchase or a Claimed Seat. See GLOSSARY.md for the language and
+// docs/adr/0004 for why an Enrollment is not tied to a Purchase.
 //
 // Every function takes the database first, so tests can hand in an in-memory
-// one. Each write runs in one transaction, so anything queued alongside it
-// commits with it.
+// one. Uses positional parameters (project convention).
 
-type Purchase = typeof purchases.$inferSelect;
+export type Db = BetterSQLite3Database<typeof schema>;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+type Queryable = Db | Tx;
+
 type Enrollment = typeof enrollments.$inferSelect;
-type Seat = typeof coupons.$inferSelect;
 
-function findEnrollment(tx: Tx, userId: number, courseId: number) {
-  return tx
-    .select()
+/** Whether the Student has an Enrollment on the course right now. */
+export function isEnrolled(
+  db: Queryable,
+  studentId: number,
+  courseId: number
+): boolean {
+  return !!db
+    .select({ id: enrollments.id })
     .from(enrollments)
     .where(
-      and(eq(enrollments.userId, userId), eq(enrollments.courseId, courseId))
+      and(eq(enrollments.userId, studentId), eq(enrollments.courseId, courseId))
     )
     .get();
 }
 
-/** Tells the course's Instructor about a new Enrollment. */
-function queueEnrollmentNotification(
-  tx: Tx,
-  enrollment: Enrollment,
-  studentName: string,
+export type EnrollResult =
+  { ok: true; enrollment: Enrollment } | { ok: false; error: string };
+
+/**
+ * Gives the Student an Enrollment, then sends the new Enrollment Notification
+ * to the course's Instructor. A Notification failure is logged and never fails
+ * the Enrollment.
+ */
+export async function enrollStudent(
+  db: Db,
+  studentId: number,
+  courseId: number,
+  now: Date,
+  notifications: Notifications
+): Promise<EnrollResult> {
+  const result = enrollStudentInTransaction(db, studentId, courseId, now);
+  if (result.ok) {
+    await notifyInstructorOfEnrollment(db, result.enrollment, notifications);
+  }
+  return result;
+}
+
+/**
+ * The write half of `enrollStudent`, for callers that enrol inside their own
+ * transaction. Once that transaction commits, they must call
+ * `notifyInstructorOfEnrollment` with the new Enrollment.
+ */
+export function enrollStudentInTransaction(
+  db: Queryable,
+  studentId: number,
+  courseId: number,
   now: Date
-): void {
-  const course = tx
+): EnrollResult {
+  if (isEnrolled(db, studentId, courseId)) {
+    return { ok: false, error: "You are already enrolled in this course" };
+  }
+
+  const course = db
+    .select({ id: courses.id })
+    .from(courses)
+    .where(eq(courses.id, courseId))
+    .get();
+  if (!course) {
+    return { ok: false, error: "Course not found" };
+  }
+
+  const enrollment = db
+    .insert(enrollments)
+    .values({ userId: studentId, courseId, enrolledAt: now.toISOString() })
+    .returning()
+    .get();
+
+  return { ok: true, enrollment };
+}
+
+/**
+ * Sends the new Enrollment Notification to the course's Instructor. Their
+ * Enrollments preference is off until they opt in; Knock applies it.
+ */
+export async function notifyInstructorOfEnrollment(
+  db: Db,
+  enrollment: Enrollment,
+  notifications: Notifications
+) {
+  const course = db
     .select({ title: courses.title, instructorId: courses.instructorId })
     .from(courses)
     .where(eq(courses.id, enrollment.courseId))
     .get();
   if (!course) return;
+  const recipient = findNotificationPerson(db, course.instructorId);
+  const actor = findNotificationPerson(db, enrollment.userId);
+  if (!recipient || !actor) return;
 
-  queueNotifications(
-    tx,
-    [
-      {
-        kind: NotificationKind.Enrollment,
-        eventKey: `enrollment:${enrollment.id}`,
-        recipientId: course.instructorId,
-        actorId: enrollment.userId,
-        actorName: studentName,
-        text: "enrolled in your course",
+  await sendSafely(
+    notifications,
+    {
+      kind: "new-enrollment",
+      recipient,
+      actor,
+      data: {
+        enrollmentId: enrollment.id,
+        courseId: enrollment.courseId,
         courseTitle: course.title,
         url: `/instructor/${enrollment.courseId}/students`,
       },
-    ],
-    now
-  );
-}
-
-/**
- * Records an Individual Purchase and gives the buyer their Enrollment — both
- * or neither. Throws if the buyer is already enrolled or the course is gone.
- */
-export function enrollThroughIndividualPurchase(
-  db: Db,
-  userId: number,
-  courseId: number,
-  amountPaid: number,
-  country: string | null,
-  now: Date
-): { purchase: Purchase; enrollment: Enrollment } {
-  return db.transaction((tx) => {
-    if (findEnrollment(tx, userId, courseId)) {
-      throw new Error("User is already enrolled in this course");
-    }
-
-    const course = tx
-      .select({ id: courses.id })
-      .from(courses)
-      .where(eq(courses.id, courseId))
-      .get();
-    if (!course) {
-      throw new Error("Course not found");
-    }
-
-    const purchase = tx
-      .insert(purchases)
-      .values({ userId, courseId, amountPaid, country })
-      .returning()
-      .get();
-
-    const enrollment = tx
-      .insert(enrollments)
-      .values({ userId, courseId })
-      .returning()
-      .get();
-
-    queueEnrollmentNotification(
-      tx,
-      enrollment,
-      nameOf(tx, userId, "A Student"),
-      now
-    );
-
-    return { purchase, enrollment };
-  });
-}
-
-export const SEAT_ON_HOLD =
-  "This seat can't be claimed right now. Ask the person who shared it with you.";
-export const SEAT_REFUNDED =
-  "This seat is no longer available. Ask the person who shared it with you.";
-
-export type ClaimSeatResult =
-  { ok: true; enrollment: Enrollment } | { ok: false; error: string };
-
-/**
- * Claims the Seat with this code for a Student and gives them an Enrollment —
- * the Seat is marked claimed and the Enrollment written together, or neither.
- * A Student may only claim from the buyer's country.
- */
-export function claimSeat(
-  db: Db,
-  code: string,
-  userId: number,
-  userCountry: string,
-  now: Date
-): ClaimSeatResult {
-  return db.transaction((tx): ClaimSeatResult => {
-    const seat = tx.select().from(coupons).where(eq(coupons.code, code)).get();
-    if (!seat) {
-      return { ok: false, error: "Seat not found" };
-    }
-
-    if (seat.redeemedByUserId !== null) {
-      return { ok: false, error: "This Seat has already been claimed" };
-    }
-
-    const availability = getSeatAvailability(tx, seat);
-    if (availability === "on_hold") {
-      return { ok: false, error: SEAT_ON_HOLD };
-    }
-    if (availability === "refunded") {
-      return { ok: false, error: SEAT_REFUNDED };
-    }
-
-    if (findEnrollment(tx, userId, seat.courseId)) {
-      return { ok: false, error: "You are already enrolled in this course" };
-    }
-
-    const purchase = tx
-      .select()
-      .from(purchases)
-      .where(eq(purchases.id, seat.purchaseId))
-      .get();
-
-    if (purchase?.country && purchase.country !== userCountry) {
-      return {
-        ok: false,
-        error:
-          "This Seat can only be claimed from the same country as the buyer",
-      };
-    }
-
-    tx.update(coupons)
-      .set({ redeemedByUserId: userId, redeemedAt: now.toISOString() })
-      .where(eq(coupons.id, seat.id))
-      .run();
-
-    const enrollment = tx
-      .insert(enrollments)
-      .values({ userId, courseId: seat.courseId })
-      .returning()
-      .get();
-
-    const studentName = nameOf(tx, userId, "A Student");
-    queueEnrollmentNotification(tx, enrollment, studentName, now);
-    if (purchase) {
-      queueSeatClaimedNotification(
-        tx,
-        seat,
-        purchase,
-        { id: userId, name: studentName },
-        now
-      );
-    }
-
-    return { ok: true, enrollment };
-  });
-}
-
-/** Tells the Team Admin a Seat was claimed, and how many are left. */
-function queueSeatClaimedNotification(
-  tx: Tx,
-  seat: Seat,
-  teamLicence: Purchase,
-  student: { id: number; name: string },
-  now: Date
-): void {
-  const course = tx
-    .select({ title: courses.title })
-    .from(courses)
-    .where(eq(courses.id, seat.courseId))
-    .get();
-
-  const unclaimed = tx
-    .select()
-    .from(coupons)
-    .where(eq(coupons.purchaseId, teamLicence.id))
-    .all()
-    .filter((other) => getSeatAvailability(tx, other) === "available").length;
-
-  queueNotifications(
-    tx,
-    [
-      {
-        kind: NotificationKind.SeatClaimed,
-        eventKey: `seat_claimed:${seat.id}`,
-        recipientId: teamLicence.userId,
-        actorId: student.id,
-        actorName: student.name,
-        text: `claimed a Seat. ${unclaimed} Unclaimed ${unclaimed === 1 ? "Seat" : "Seats"} left`,
-        courseTitle: course?.title ?? "your course",
-        url: "/team",
-      },
-    ],
-    now
+    },
+    `enrollment:${enrollment.id}`
   );
 }

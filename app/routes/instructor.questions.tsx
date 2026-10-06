@@ -6,7 +6,7 @@ import type { Route } from "./+types/instructor.questions";
 import { requireInstructorOrAdmin, requireStaff } from "~/lib/access.server";
 import { renderComment } from "~/lib/comment-markdown.server";
 import { createComment } from "~/lib/comments.server";
-import { nudgeNotificationLoop } from "~/lib/notification-loop.server";
+import { defaultNotifications } from "~/lib/notifications.server";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -166,24 +166,21 @@ export async function action({ request }: Route.ActionArgs) {
 
   // Answering as the course's voice — so it must be the course's own
   // instructor, or an admin.
-  const access = await requireStaff(request, course.courseId);
-
-  try {
-    createComment(
-      db,
-      access.userId!,
-      question.lessonId,
-      question.id,
-      parsed.data.body
-    );
-  } catch (error) {
-    if (error instanceof Error) {
-      return { ok: false, error: error.message };
-    }
-    throw error;
+  const { userId: authorId } = await requireStaff(request, course.courseId);
+  if (!authorId) {
+    throw data("Select a user from the DevUI panel.", { status: 401 });
   }
 
-  nudgeNotificationLoop();
+  const created = await createComment(
+    db,
+    authorId,
+    question.lessonId,
+    question.id,
+    parsed.data.body,
+    new Date(),
+    await defaultNotifications()
+  );
+  if (!created.ok) return created;
 
   return { ok: true };
 }

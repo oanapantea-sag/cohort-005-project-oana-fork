@@ -1,159 +1,215 @@
-// ─── Notification Feed (shared with the browser) ───
-// Shapes and small rules the Feed provider and drawer use. No Knock client
-// and no secrets here, so it is safe in the client bundle.
-
-import type { FeedItem } from "@knocklabs/client";
 import { z } from "zod";
-import type { NotificationKind } from "~/db/schema";
-import {
-  FEED_CATEGORIES,
-  isNotificationKind,
-  type NotificationCategory,
-} from "~/lib/notification-kinds";
 
-/** Returned by the app layout's loader; see notification-feed.server.ts. */
-export type FeedConfig = {
-  publicKey: string;
-  host: string;
-  channelId: string;
-  /** The Cadence user id, as Knock knows it. */
+// ─── Notification Feed: shared shapes and the client port ───
+// Safe to import from both server and browser code. The server's
+// Notifications port (notifications.server.ts) sends data in these shapes;
+// the browser's NotificationFeed reads it back, parsed with the same schemas.
+
+/**
+ * The trigger data for each kind of Notification. Kept flat: Knock's compact
+ * feed drops nested values. `url` is where clicking the row goes.
+ */
+export const notificationDataSchemas = {
+  "discussion-reply": z.object({
+    commentId: z.number(),
+    questionId: z.number(),
+    lessonId: z.number(),
+    lessonTitle: z.string(),
+    snippet: z.string(),
+    url: z.string(),
+  }),
+  "seat-claimed": z.object({
+    seatId: z.number(),
+    courseId: z.number(),
+    courseTitle: z.string(),
+    seatsLeft: z.number(),
+    url: z.string(),
+  }),
+  // The new Enrollment Notification to the course's Instructor (opt-in).
+  "new-enrollment": z.object({
+    enrollmentId: z.number(),
+    courseId: z.number(),
+    courseTitle: z.string(),
+    url: z.string(),
+  }),
+  "discussion-question": z.object({
+    commentId: z.number(),
+    lessonId: z.number(),
+    lessonTitle: z.string(),
+    snippet: z.string(),
+    url: z.string(),
+  }),
+  // Refund Request confirmation: from Cadence, nowhere to click.
+  "refund-requested": z.object({
+    refundRequestId: z.number(),
+    courseTitle: z.string(),
+    amount: z.string(),
+  }),
+  "refund-request-open": z.object({
+    refundRequestId: z.number(),
+    buyerName: z.string(),
+    courseTitle: z.string(),
+    amount: z.string(),
+    reason: z.string(),
+    url: z.string(),
+  }),
+  "refund-approved": z.object({
+    refundRequestId: z.number(),
+    courseTitle: z.string(),
+    purchaseKind: z.enum(["individual_purchase", "team_licence"]),
+    amount: z.string(),
+    decisionNote: z.string().nullable(),
+    url: z.string(),
+  }),
+  "refund-declined": z.object({
+    refundRequestId: z.number(),
+    courseTitle: z.string(),
+    purchaseKind: z.enum(["individual_purchase", "team_licence"]),
+    amount: z.string(),
+    decisionNote: z.string(),
+    url: z.string(),
+  }),
+};
+
+export type NotificationKind = keyof typeof notificationDataSchemas;
+
+export type NotificationData<K extends NotificationKind> = z.infer<
+  (typeof notificationDataSchemas)[K]
+>;
+
+/** What the browser needs to read one person's Notification Feed live. */
+export type FeedCredentials = {
   userId: string;
-  /** RS256 token signed for `userId`, valid for one hour. */
   userToken: string;
+  publicKey: string;
+  feedChannelId: string;
 };
 
-/** Answers with a freshly signed user token for the signed-in user. */
-export const USER_TOKEN_PATH = "/api/notification-token";
-
-const freshTokenSchema = z.object({
-  userId: z.string(),
-  userToken: z.string(),
-});
-
-/**
- * Fetches a newly signed user token, for Knock to swap in before the current
- * one expires. Undefined when the server refuses or the session has moved to
- * another user, so Knock keeps the old token rather than reading someone
- * else's Feed.
- */
-export async function fetchFreshUserToken(
-  userId: string,
-  fetchToken: (url: string) => Promise<Response> = fetch
-): Promise<string | undefined> {
-  const response = await fetchToken(USER_TOKEN_PATH);
-  if (!response.ok) return undefined;
-  const parsed = freshTokenSchema.safeParse(await response.json());
-  if (!parsed.success || parsed.data.userId !== userId) return undefined;
-  return parsed.data.userToken;
-}
-
-/** One Notification as the drawer shows it. */
-export type FeedRow = {
+type FeedNotificationOf<K extends NotificationKind> = {
   id: string;
-  /** Null for a kind this version of Cadence doesn't know. */
-  kind: NotificationKind | null;
-  actorName: string;
-  /** Follows the actor's name: "<actor> <text>". */
-  text: string;
-  excerpt: string | null;
-  courseTitle: string | null;
-  /** Where clicking the Notification goes; null if it has none. */
-  url: string | null;
-  read: boolean;
+  kind: K;
+  data: NotificationData<K>;
+  /** Who caused it; null for Notifications Cadence sends itself. */
+  actor: { name: string; avatarUrl: string | null } | null;
   insertedAt: string;
+  readAt: string | null;
+  seenAt: string | null;
 };
 
-function textOf(data: Record<string, unknown>, key: string): string | null {
-  const value = data[key];
-  return typeof value === "string" ? value : null;
-}
+export type FeedNotification = {
+  [K in NotificationKind]: FeedNotificationOf<K>;
+}[NotificationKind];
+
+export type FeedState = {
+  /** Newest first. */
+  notifications: FeedNotification[];
+  unseenCount: number;
+  unreadCount: number;
+  status: "loading" | "ready" | "error";
+  /** Older Notifications exist that `loadMore()` would fetch. */
+  hasMore: boolean;
+  /** A `loadMore()` is in flight. */
+  loadingMore: boolean;
+};
 
 /**
- * Reads a Knock Feed item into a drawer row. Knock types its data loosely,
- * so each field is checked rather than trusted. Field names match the data
- * the sender triggers with (notification-sender.server.ts).
+ * One signed-in person's Notification Feed in the browser, kept up to date
+ * live. Feed components only ever talk to this.
  */
-export function toFeedRow(item: FeedItem): FeedRow {
-  const data: Record<string, unknown> = item.data ?? {};
+export interface NotificationFeed {
+  getState(): FeedState;
+  /** Calls `listener` whenever the state changes. Returns an unsubscribe. */
+  subscribe(listener: () => void): () => void;
+  /** Loads the next page of older Notifications. No-op when there are none. */
+  loadMore(): Promise<void>;
+  /** Marks these read; skips already-read ones and never sends an empty batch. */
+  markRead(ids: string[]): Promise<void>;
+  /** Marks every Notification seen, loaded or not. Seen isn't read. */
+  markAllSeen(): Promise<void>;
+  /** Marks every Notification read, loaded or not. */
+  markAllRead(): Promise<void>;
+  /** Closes the live connection. The feed is unusable afterwards. */
+  dispose(): void;
+}
+
+const EMPTY_STATE: FeedState = {
+  notifications: [],
+  unseenCount: 0,
+  unreadCount: 0,
+  status: "ready",
+  hasMore: false,
+  loadingMore: false,
+};
+
+/** The feed for someone with no Notifications to read (signed out, no Knock). */
+export function emptyNotificationFeed(): NotificationFeed {
   return {
-    id: item.id,
-    kind: isNotificationKind(data.kind) ? data.kind : null,
-    actorName: textOf(data, "actor_name") ?? "",
-    text: textOf(data, "text") ?? "",
-    excerpt: textOf(data, "excerpt"),
-    courseTitle: textOf(data, "course_title"),
-    url: textOf(data, "url"),
-    read: item.read_at !== null,
-    insertedAt: item.inserted_at,
+    getState: () => EMPTY_STATE,
+    subscribe: () => () => {},
+    loadMore: async () => {},
+    markRead: async () => {},
+    markAllSeen: async () => {},
+    markAllRead: async () => {},
+    dispose: () => {},
   };
 }
 
-/** Each section shows this many Notifications, then "Show N more". */
-export const SECTION_PAGE_SIZE = 5;
-
-/** The drawer sections a Feed item belongs to, from its workflow. */
-export function feedCategoriesOf(item: FeedItem): NotificationCategory[] {
-  const categories: readonly string[] = item.source.categories;
-  return FEED_CATEGORIES.map(({ category }) => category).filter((category) =>
-    categories.includes(category)
-  );
-}
-
-/** How many a section's "Show N more" offers: the next page, or what's left. */
-export function showMoreCount({
-  total,
-  shown,
-}: {
-  total: number;
-  shown: number;
-}): number {
-  return Math.max(0, Math.min(SECTION_PAGE_SIZE, total - shown));
-}
-
-/** The bell's badge for an unseen count: none at 0, capped at "9+". */
-export function badgeLabel(unseen: number): string | null {
-  if (unseen <= 0) return null;
-  return unseen > 9 ? "9+" : String(unseen);
+/** What the bell's badge reads: nothing at zero, capped at "9+". */
+export function badgeLabel(unseenCount: number): string | null {
+  if (unseenCount <= 0) return null;
+  return unseenCount > 9 ? "9+" : String(unseenCount);
 }
 
 /**
- * How long ago a Notification arrived, in the largest whole unit. A
- * timestamp a little ahead of the browser's clock reads as "just now".
+ * The ids from `ids` worth marking read: loaded and still unread. Empty when
+ * there's nothing to send, and callers must then send nothing, because Knock
+ * answers an empty batch with a 422.
  */
-export function timeAgo(iso: string, now: Date): string {
-  const seconds = Math.max(0, (now.getTime() - new Date(iso).getTime()) / 1000);
-  if (seconds < 60) return "just now";
-  if (seconds < 60 * 60) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 24 * 60 * 60) return `${Math.floor(seconds / 3600)}h ago`;
-  return `${Math.floor(seconds / 86400)}d ago`;
+export function unreadAmong(
+  notifications: { id: string; readAt: string | null }[],
+  ids: string[]
+): string[] {
+  return notifications
+    .filter((n) => ids.includes(n.id) && !n.readAt)
+    .map((n) => n.id);
 }
 
-/** What to show for one Notification that arrives live. */
-export type BurstToast = { kind: "single" } | { kind: "summary"; more: number };
-
-const BURST_LIMIT = 3;
-const BURST_WINDOW_MS = 5_000;
-
 /**
- * Keeps a burst of live Notifications from flooding the screen: the first 3
- * get a toast each, the rest collapse into one summary toast counting them.
- * A burst lasts a fixed 5 s from its first Notification; the next one after
- * that starts a new burst.
+ * What clicking a row does: mark it read if it isn't, then go to its click
+ * target. A row with nowhere to go only marks itself read (the popover stays
+ * open, since `navigateTo` is null).
  */
-export function toastBurst() {
-  let count = 0;
-  let startedAt = -Infinity;
+export function clickNotification(
+  notification: { id: string; readAt: string | null },
+  url: string | null | undefined
+): { markRead: string[]; navigateTo: string | null } {
   return {
-    next(): BurstToast {
-      const now = Date.now();
-      if (now - startedAt >= BURST_WINDOW_MS) {
-        count = 0;
-        startedAt = now;
-      }
-      count += 1;
-      return count <= BURST_LIMIT
-        ? { kind: "single" }
-        : { kind: "summary", more: count - BURST_LIMIT };
-    },
+    markRead: notification.readAt ? [] : [notification.id],
+    navigateTo: url ? url : null,
   };
+}
+
+/**
+ * Turns a raw feed entry into a FeedNotification, or null when its kind is
+ * unknown or its data doesn't match (e.g. sent by an older Cadence).
+ */
+export function parseFeedNotification(entry: {
+  id: string;
+  kind: string;
+  data: unknown;
+  actor: FeedNotification["actor"];
+  insertedAt: string;
+  readAt: string | null;
+  seenAt: string | null;
+}): FeedNotification | null {
+  if (!isNotificationKind(entry.kind)) return null;
+  const parsed = notificationDataSchemas[entry.kind].safeParse(entry.data);
+  if (!parsed.success) return null;
+  // TS can't correlate kind with its parsed data across the union; the schema
+  // lookup by entry.kind guarantees they match.
+  return { ...entry, kind: entry.kind, data: parsed.data } as FeedNotification;
+}
+
+function isNotificationKind(kind: string): kind is NotificationKind {
+  return Object.hasOwn(notificationDataSchemas, kind);
 }

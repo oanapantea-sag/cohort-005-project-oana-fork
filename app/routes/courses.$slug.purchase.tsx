@@ -38,8 +38,8 @@ import { formatDuration, formatPrice } from "~/lib/utils";
 import { resolveCountry } from "~/lib/country.server";
 import { calculatePppPrice, getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
 import { parseFormData, parseParams } from "~/lib/validation";
-import { enrollThroughIndividualPurchase } from "~/lib/enrollments.server";
-import { nudgeNotificationLoop } from "~/lib/notification-loop.server";
+import { enrollStudent, isEnrolled } from "~/lib/enrollments.server";
+import { defaultNotifications } from "~/lib/notifications.server";
 
 function getCourseBySlug(slug: string) {
   return db.select().from(courses).where(eq(courses.slug, slug)).get();
@@ -118,20 +118,6 @@ function getLessonCountForCourse(courseId: number) {
     .get();
 
   return count?.count ?? 0;
-}
-
-function findEnrollment(userId: number, courseId: number) {
-  return db
-    .select()
-    .from(enrollments)
-    .where(
-      and(eq(enrollments.userId, userId), eq(enrollments.courseId, courseId))
-    )
-    .get();
-}
-
-function isUserEnrolled(userId: number, courseId: number) {
-  return !!findEnrollment(userId, courseId);
 }
 
 function getEnrollmentCountForCourse(courseId: number) {
@@ -263,7 +249,7 @@ export async function loader({ params, request, url }: Route.LoaderArgs) {
 
   const mode = url.searchParams.get("mode");
 
-  const enrolled = isUserEnrolled(currentUserId, course.id);
+  const enrolled = isEnrolled(db, currentUserId, course.id);
 
   if (enrolled && mode !== "team") {
     throw redirect(`/courses/${slug}?already_enrolled=1`);
@@ -331,18 +317,20 @@ export async function action({ params, request }: Route.ActionArgs) {
     : course.price;
 
   if (parsed.data.intent === "confirm-purchase") {
-    if (isUserEnrolled(currentUserId, course.id)) {
+    if (isEnrolled(db, currentUserId, course.id)) {
       throw redirect(`/courses/${slug}`);
     }
-    enrollThroughIndividualPurchase(
+    createPurchase(currentUserId, course.id, pppPrice, country);
+    const enrolled = await enrollStudent(
       db,
       currentUserId,
       course.id,
-      pppPrice,
-      country,
-      new Date()
+      new Date(),
+      await defaultNotifications()
     );
-    nudgeNotificationLoop();
+    if (!enrolled.ok) {
+      throw data(enrolled.error, { status: 409 });
+    }
     throw redirect(`/courses/${slug}/welcome`);
   }
 

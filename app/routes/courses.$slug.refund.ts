@@ -7,6 +7,8 @@ import { courses, purchases } from "~/db/schema";
 import { eq } from "drizzle-orm";
 import { parseFormData, parseParams } from "~/lib/validation";
 import { raiseRefundRequest } from "~/lib/refunds.server";
+import { defaultNotifications } from "~/lib/notifications.server";
+import { sendEmail } from "~/lib/mailer.server";
 
 const refundParamsSchema = z.object({
   slug: z.string().min(1),
@@ -59,21 +61,20 @@ export async function action({ params, request }: Route.ActionArgs) {
     throw data("Purchase not found.", { status: 404 });
   }
 
-  const result = raiseRefundRequest(
+  const result = await raiseRefundRequest(
     db,
     purchase.id,
     currentUserId,
     parsed.data.reason,
-    new Date()
+    new Date(),
+    await defaultNotifications()
   );
 
   if (!result.ok) {
     throw data(result.error, { status: result.status });
   }
 
-  console.log(
-    `[email] to=${result.email.to} subject=${result.email.subject}\n${result.email.body}`
-  );
+  await sendEmail(result.email);
 
   return redirect(result.kind === "team_licence" ? "/team" : "/settings");
 }
