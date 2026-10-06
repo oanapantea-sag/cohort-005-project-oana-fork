@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { alias } from "drizzle-orm/sqlite-core";
-import type { Db, Tx } from "~/db";
+import * as schema from "~/db/schema";
 import {
   coupons,
   courses,
@@ -13,11 +14,8 @@ import {
   users,
   videoWatchEvents,
   LessonProgressStatus,
-  NotificationKind,
   RefundStatus,
-  UserRole,
 } from "~/db/schema";
-import { nameOf, queueNotifications } from "~/lib/notifications.server";
 import { formatPrice } from "~/lib/utils";
 import {
   REFUND_COMPLETION_LIMIT,
@@ -34,6 +32,8 @@ import {
 // Every function takes the database first, so tests can hand in an in-memory
 // one. Uses positional parameters (project convention).
 
+export type Db = BetterSQLite3Database<typeof schema>;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Queryable = Db | Tx;
 
 type Purchase = typeof purchases.$inferSelect;
@@ -216,7 +216,7 @@ function getRefundFigures(db: Queryable, purchase: Purchase): RefundFigures {
 const RULE_BREAK_ERRORS: Record<RuleBreak, string> = {
   window_closed: `The ${REFUND_WINDOW_DAYS}-day window has closed.`,
   watched_too_much:
-    "You have watched too much of this course to get a refund.",
+    "You have watched too much of this course to request a refund.",
   completed_too_much:
     "You have completed too much of this course to request a refund.",
   seat_claimed: "A Team Licence with a claimed Seat cannot be refunded.",
@@ -315,7 +315,7 @@ export type RefundOffer = {
 };
 
 /**
- * What the course page offers a student who wants their money back: their
+ * What the course page offers a learner who wants their money back: their
  * newest Individual Purchase of the course, if it can be refunded. Team
  * Licences are refunded from the team page instead.
  */
@@ -348,14 +348,12 @@ export function getRefundOffer(
   };
 }
 
+export type Email = { to: string; subject: string; body: string };
+
 export type RaiseResult =
-  | { ok: true; refundRequestId: number; kind: PurchaseKind }
+  | { ok: true; refundRequestId: number; kind: PurchaseKind; email: Email }
   | Failure;
 
-/**
- * Raises a Refund Request and notifies every Platform Admin, in one
- * transaction.
- */
 export function raiseRefundRequest(
   db: Db,
   purchaseId: number,
@@ -363,68 +361,51 @@ export function raiseRefundRequest(
   reason: string,
   now: Date
 ): RaiseResult {
-  return db.transaction((tx): RaiseResult => {
-    const check = checkRefundRequest(tx, purchaseId, buyerId, now);
-    if (!check.ok) return check;
+  const check = checkRefundRequest(db, purchaseId, buyerId, now);
+  if (!check.ok) return check;
 
-    const { purchase } = check;
-    const buyer = tx.select().from(users).where(eq(users.id, buyerId)).get();
-    const course = tx
-      .select()
-      .from(courses)
-      .where(eq(courses.id, purchase.courseId))
-      .get();
+  const { purchase } = check;
+  const buyer = db.select().from(users).where(eq(users.id, buyerId)).get();
+  const course = db
+    .select()
+    .from(courses)
+    .where(eq(courses.id, purchase.courseId))
+    .get();
 
-    if (!buyer || !course) {
-      return { ok: false, status: 404, error: "Purchase not found." };
-    }
+  if (!buyer || !course) {
+    return { ok: false, status: 404, error: "Purchase not found." };
+  }
 
-    const refundRequest = tx
-      .insert(refunds)
-      .values({
-        purchaseId: purchase.id,
-        status: RefundStatus.Open,
-        reason,
-        requestedAt: now.toISOString(),
-      })
-      .returning()
-      .get();
+  const refundRequest = db
+    .insert(refunds)
+    .values({
+      purchaseId: purchase.id,
+      status: RefundStatus.Open,
+      reason,
+      requestedAt: now.toISOString(),
+    })
+    .returning()
+    .get();
 
-    const seats = getSeats(tx, purchase.id);
-    const amount = formatPrice(purchase.amountPaid);
-    const text =
-      kindOf(seats) === "team_licence"
-        ? `asked for a refund of a Team Licence (${seats.length} Seats, ${amount})`
-        : `asked for a refund of ${amount}`;
-
-    const platformAdmins = tx
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.role, UserRole.Admin))
-      .all();
-
-    queueNotifications(
-      tx,
-      platformAdmins.map((platformAdmin) => ({
-        kind: NotificationKind.RefundRequested,
-        eventKey: `refund_raised:${refundRequest.id}:${platformAdmin.id}`,
-        recipientId: platformAdmin.id,
-        actorId: buyer.id,
-        actorName: buyer.name,
-        text,
-        excerpt: reason,
-        courseTitle: course.title,
-        url: "/admin/refunds",
-      })),
-      now
-    );
-
-    return {
-      ok: true,
-      refundRequestId: refundRequest.id,
-      kind: kindOf(seats),
-    };
-  });
+  return {
+    ok: true,
+    refundRequestId: refundRequest.id,
+    kind: kindOf(getSeats(db, purchase.id)),
+    email: {
+      to: buyer.email,
+      subject: `Refund requested — ${course.title}`,
+      body: [
+        `Hi ${buyer.name},`,
+        "",
+        `We have your refund request for "${course.title}".`,
+        `The refund is for ${formatPrice(purchase.amountPaid)}, the amount you paid.`,
+        "",
+        "Our team reviews every refund request by hand. You do not need to do anything else — we will email you again when it is done.",
+        "",
+        "— The Cadence team",
+      ].join("\n"),
+    },
+  };
 }
 
 // ─── Listing Refund Requests ───
@@ -516,7 +497,7 @@ export function listRefundRequestsForReview(
       daysSincePurchase: Math.max(0, Math.floor(msSincePurchase / 86_400_000)),
       figures,
       ruleBreaks,
-      // A Claimed Seat belongs to another student, so the only way out of
+      // A Claimed Seat belongs to another learner, so the only way out of
       // that request is a decline. See docs/adr/0003.
       canApprove:
         row.status === RefundStatus.Open && !ruleBreaks.includes("seat_claimed"),
@@ -587,7 +568,7 @@ export function listTeamLicences(db: Queryable, buyerId: number, now: Date) {
 
 // ─── Deciding a Refund Request ───
 
-export type DecisionResult = { ok: true } | Failure;
+export type DecisionResult = { ok: true; email: Email } | Failure;
 
 function findOpenRefundRequest(
   tx: Queryable,
@@ -624,8 +605,8 @@ function findOpenRefundRequest(
 /**
  * Approves an Open Refund Request and ends what its Purchase granted.
  *
- * - An Individual Purchase: the buyer loses their Enrollment, unless
- *   they also hold a Claimed Seat for the course (docs/adr/0004). Their progress stays
+ * - An Individual Purchase: the buyer loses their place on the course, unless
+ *   they also hold a Claimed Seat for it (docs/adr/0004). Their progress stays
  *   (docs/adr/0001).
  * - A Team Licence: its Unclaimed Seats can never be claimed. Refused if any
  *   Seat has been claimed (docs/adr/0003).
@@ -696,18 +677,10 @@ export function approveRefundRequest(
       .where(eq(refunds.id, refundRequestId))
       .run();
 
-    notifyBuyerOfDecision(
-      tx,
-      refundRequestId,
-      purchase,
-      seats,
-      platformAdminId,
-      RefundStatus.Approved,
-      note,
-      now
-    );
-
-    return { ok: true };
+    return {
+      ok: true,
+      email: buildDecisionEmail(tx, purchase, RefundStatus.Approved, note),
+    };
   });
 }
 
@@ -747,72 +720,65 @@ export function declineRefundRequest(
       .where(eq(refunds.id, refundRequestId))
       .run();
 
-    notifyBuyerOfDecision(
-      tx,
-      refundRequestId,
-      found.purchase,
-      getSeats(tx, found.purchase.id),
-      platformAdminId,
-      RefundStatus.Declined,
-      trimmedNote,
-      now
-    );
-
-    return { ok: true };
+    return {
+      ok: true,
+      email: buildDecisionEmail(
+        tx,
+        found.purchase,
+        RefundStatus.Declined,
+        trimmedNote
+      ),
+    };
   });
 }
 
 /**
- * Tells the buyer how their Refund Request was decided. The Team Admin of a
- * Team Licence goes to the team page, everyone else to Settings, where each
- * sees their Refund Requests.
+ * The email the buyer gets once their Refund Request is decided. There is no
+ * mail transport wired up yet, so callers write it to the server log.
  */
-function notifyBuyerOfDecision(
-  tx: Tx,
-  refundRequestId: number,
+function buildDecisionEmail(
+  db: Queryable,
   purchase: Purchase,
-  seats: Seat[],
-  platformAdminId: number,
   decision: RefundStatus.Approved | RefundStatus.Declined,
-  note: string | null,
-  now: Date
-) {
-  const course = tx
-    .select({ title: courses.title })
+  note: string | null
+): Email {
+  const buyer = db
+    .select()
+    .from(users)
+    .where(eq(users.id, purchase.userId))
+    .get();
+  const course = db
+    .select()
     .from(courses)
     .where(eq(courses.id, purchase.courseId))
     .get();
 
-  const isTeamLicence = kindOf(seats) === "team_licence";
-  const what = isTeamLicence
-    ? "your Refund Request for a Team Licence"
-    : "your Refund Request";
-  const ended = isTeamLicence
-    ? "Its Unclaimed Seats have ended"
-    : "Your Enrollment has ended";
-  const text =
-    decision === RefundStatus.Approved
-      ? `approved ${what}. ${ended} and a full Refund of ${formatPrice(purchase.amountPaid)} is on its way`
-      : `declined ${what}`;
+  const courseTitle = course?.title ?? "your course";
+  const noteLines = note ? ["", note] : [];
 
-  queueNotifications(
-    tx,
-    [
-      {
-        kind:
-          decision === RefundStatus.Approved
-            ? NotificationKind.RefundApproved
-            : NotificationKind.RefundDeclined,
-        eventKey: `refund_decided:${refundRequestId}`,
-        recipientId: purchase.userId,
-        actorId: platformAdminId,
-        actorName: nameOf(tx, platformAdminId, "A Platform Admin"),
-        text,
-        excerpt: note,
-        courseTitle: course?.title ?? "your course",
-        url: isTeamLicence ? "/team" : "/settings",
-      },
-    ],
-    now
-  );
+  const middle =
+    decision === RefundStatus.Approved
+      ? [
+          `We have approved your refund request for "${courseTitle}".`,
+          `${formatPrice(purchase.amountPaid)}, the full amount you paid, is on its way back to you.`,
+          ...noteLines,
+        ]
+      : [
+          `We have looked at your refund request for "${courseTitle}" and decided not to refund it.`,
+          ...noteLines,
+          "",
+          "You still have everything you bought. If something changes, you can raise a new refund request.",
+        ];
+
+  return {
+    to: buyer?.email ?? "",
+    subject: `Refund ${decision} — ${courseTitle}`,
+    body: [
+      `Hi ${buyer?.name ?? "there"},`,
+      "",
+      ...middle,
+      "",
+      "— The Cadence team",
+    ].join("\n"),
+  };
 }

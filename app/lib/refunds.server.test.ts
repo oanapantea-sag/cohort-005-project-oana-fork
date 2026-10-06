@@ -2,12 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
-import {
-  LessonProgressStatus,
-  NotificationKind,
-  RefundStatus,
-  UserRole,
-} from "~/db/schema";
+import { LessonProgressStatus, RefundStatus, UserRole } from "~/db/schema";
 import {
   approveRefundRequest,
   checkRefundRequest,
@@ -152,10 +147,6 @@ function raise(purchaseId: number, buyerId: number) {
   return result.refundRequestId;
 }
 
-function outbox() {
-  return db.select().from(schema.notificationOutbox).all();
-}
-
 function getSeat(seatId: number) {
   const seat = db
     .select()
@@ -244,53 +235,6 @@ describe("raising a Refund Request", () => {
       status: 403,
     });
   });
-
-  it("notifies every Platform Admin, with the buyer's reason", () => {
-    const secondAdmin = db
-      .insert(schema.users)
-      .values({ name: "Sam Admin", email: "sam@example.com", role: UserRole.Admin })
-      .returning()
-      .get();
-    const purchase = buyForSelf(base.user.id);
-
-    const id = raise(purchase.id, base.user.id);
-
-    const rows = outbox();
-    expect(rows.map((row) => row.recipientId).sort()).toEqual(
-      [platformAdmin.id, secondAdmin.id].sort()
-    );
-    expect(rows.find((row) => row.recipientId === platformAdmin.id)).toMatchObject({
-      kind: NotificationKind.RefundRequested,
-      eventKey: `refund_raised:${id}:${platformAdmin.id}`,
-      actorId: base.user.id,
-      category: "refunds",
-      actorName: "Test User",
-      text: "asked for a refund of $79.00",
-      excerpt: "It was not what I expected.",
-      courseTitle: "Test Course",
-      url: "/admin/refunds",
-    });
-  });
-
-  it("tells Platform Admins when the refund is for a Team Licence", () => {
-    const priya = addLearner("Priya");
-    const { purchase } = buySeats(priya.id, 5);
-
-    raise(purchase.id, priya.id);
-
-    expect(outbox()[0]).toMatchObject({
-      actorName: "Priya",
-      text: "asked for a refund of a Team Licence (5 Seats, $395.00)",
-    });
-  });
-
-  it("notifies nobody when the request is refused", () => {
-    const purchase = buyForSelf(base.user.id, 15);
-
-    raiseRefundRequest(db, purchase.id, base.user.id, "Too late?", NOW);
-
-    expect(outbox()).toEqual([]);
-  });
 });
 
 describe("the refund offer on the course page", () => {
@@ -314,7 +258,7 @@ describe("the refund offer on the course page", () => {
 });
 
 describe("approving a Refund Request", () => {
-  it("removes the buyer's Enrollment but keeps their progress", () => {
+  it("removes the buyer's place on the course but keeps their progress", () => {
     const purchase = buyForSelf(base.user.id);
     db.insert(schema.lessonProgress)
       .values({
@@ -349,10 +293,10 @@ describe("approving a Refund Request", () => {
     });
   });
 
-  it("keeps the buyer's Enrollment if they also hold a Claimed Seat for the course", () => {
+  it("keeps the buyer's place if they also hold a Claimed Seat for the course", () => {
     const priya = addLearner("Priya");
     const { seats } = buySeats(priya.id, 2);
-    // Liam claims a Seat first, so his Enrollment came from it.
+    // Liam claims a Seat first, so his place on the course came from it.
     claimSeat(seats[0].id, base.user.id);
     const purchase = db
       .insert(schema.purchases)
@@ -412,56 +356,16 @@ describe("approving a Refund Request", () => {
     });
   });
 
-  it("tells the buyer their Enrollment has ended and a full Refund is on its way", () => {
+  it("emails the buyer that the refund is on its way", () => {
     const purchase = buyForSelf(base.user.id);
     const id = raise(purchase.id, base.user.id);
 
     const result = approveRefundRequest(db, id, platformAdmin.id, null, NOW);
 
     if (!result.ok) throw new Error(result.error);
-    const forBuyer = outbox().filter((row) => row.recipientId === base.user.id);
-    expect(forBuyer).toHaveLength(1);
-    expect(forBuyer[0]).toMatchObject({
-      kind: NotificationKind.RefundApproved,
-      eventKey: `refund_decided:${id}`,
-      actorId: platformAdmin.id,
-      category: "refunds",
-      actorName: "Pat Admin",
-      text: "approved your Refund Request. Your Enrollment has ended and a full Refund of $79.00 is on its way",
-      excerpt: null,
-      courseTitle: "Test Course",
-      url: "/settings",
-    });
-  });
-
-  it("tells a Team Admin their Unclaimed Seats have ended and sends them to the team page", () => {
-    const priya = addLearner("Priya");
-    const { purchase } = buySeats(priya.id, 2);
-    const id = raise(purchase.id, priya.id);
-
-    approveRefundRequest(db, id, platformAdmin.id, "Sorry it didn't work out.", NOW);
-
-    expect(
-      outbox().find((row) => row.kind === NotificationKind.RefundApproved)
-    ).toMatchObject({
-      recipientId: priya.id,
-      text: "approved your Refund Request for a Team Licence. Its Unclaimed Seats have ended and a full Refund of $158.00 is on its way",
-      excerpt: "Sorry it didn't work out.",
-      url: "/team",
-    });
-  });
-
-  it("notifies nobody when the approval is refused", () => {
-    const priya = addLearner("Priya");
-    const { purchase, seats } = buySeats(priya.id, 2);
-    const id = raise(purchase.id, priya.id);
-    claimSeat(seats[0].id, addLearner("Ben").id);
-
-    approveRefundRequest(db, id, platformAdmin.id, null, NOW);
-
-    expect(
-      outbox().filter((row) => row.kind === NotificationKind.RefundApproved)
-    ).toEqual([]);
+    expect(result.email.to).toBe("test@example.com");
+    expect(result.email.subject).toBe("Refund approved — Test Course");
+    expect(result.email.body).toContain("$79.00");
   });
 });
 
@@ -476,7 +380,7 @@ describe("declining a Refund Request", () => {
     });
   });
 
-  it("keeps the buyer's Enrollment and lets them raise a new Refund Request", () => {
+  it("keeps the buyer's place and lets them raise a new Refund Request", () => {
     const purchase = buyForSelf(base.user.id);
     const id = raise(purchase.id, base.user.id);
 
@@ -489,28 +393,9 @@ describe("declining a Refund Request", () => {
     );
 
     if (!result.ok) throw new Error(result.error);
+    expect(result.email.body).toContain("You finished the course.");
     expect(isEnrolled(base.user.id)).toBe(true);
     expect(checkRefundRequest(db, purchase.id, base.user.id, NOW).ok).toBe(true);
-  });
-
-  it("notifies the buyer with the decision note", () => {
-    const purchase = buyForSelf(base.user.id);
-    const id = raise(purchase.id, base.user.id);
-
-    declineRefundRequest(db, id, platformAdmin.id, " You finished the course. ", NOW);
-
-    const forBuyer = outbox().filter((row) => row.recipientId === base.user.id);
-    expect(forBuyer).toHaveLength(1);
-    expect(forBuyer[0]).toMatchObject({
-      kind: NotificationKind.RefundDeclined,
-      eventKey: `refund_decided:${id}`,
-      actorId: platformAdmin.id,
-      actorName: "Pat Admin",
-      text: "declined your Refund Request",
-      excerpt: "You finished the course.",
-      courseTitle: "Test Course",
-      url: "/settings",
-    });
   });
 
   it("frees a Team Licence's Seats again", () => {

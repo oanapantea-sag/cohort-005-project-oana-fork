@@ -7,7 +7,6 @@ import { courses, purchases } from "~/db/schema";
 import { eq } from "drizzle-orm";
 import { parseFormData, parseParams } from "~/lib/validation";
 import { raiseRefundRequest } from "~/lib/refunds.server";
-import { nudgeNotificationLoop } from "~/lib/notification-loop.server";
 
 const refundParamsSchema = z.object({
   slug: z.string().min(1),
@@ -72,7 +71,9 @@ export async function action({ params, request }: Route.ActionArgs) {
     throw data(result.error, { status: result.status });
   }
 
-  nudgeNotificationLoop();
+  console.log(
+    `[email] to=${result.email.to} subject=${result.email.subject}\n${result.email.body}`
+  );
 
   return redirect(result.kind === "team_licence" ? "/team" : "/settings");
 }
