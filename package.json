@@ -19,13 +19,11 @@
     "db:seed": "tsx scripts/seed.ts",
     "seed-wayfinder-issues": "bash scripts/seed-wayfinder-issues.sh",
     "db:migrate": "drizzle-kit migrate",
-    "loc": "git ls-files | grep -vE '(lock|.db|_snapshot.json)' | xargs wc -l",
-    "knock:push-workflows": "node --env-file=.env node_modules/@knocklabs/cli/bin/run.js preference-category push --all --config-dir knock --region eu && node --env-file=.env node_modules/@knocklabs/cli/bin/run.js workflow push --all --workflows-dir knock/workflows --region eu --environment development --commit -m \"Push workflows from knock/workflows\""
+    "loc": "git ls-files | grep -vE '(lock|.db|_snapshot.json)' | xargs wc -l"
   },
   "dependencies": {
     "@hello-pangea/dnd": "^18.0.1",
-    "@knocklabs/client": "^0.23.1",
-    "@knocklabs/node": "^1.44.0",
+    "@knocklabs/node": "^1.36.0",
     "@monaco-editor/react": "^4.7.0",
     "@react-router/node": "8.3.0",
     "@react-router/serve": "8.3.0",
@@ -51,7 +49,6 @@
   "devDependencies": {
     "@ai-hero/sandcastle": "^0.14.0",
     "@clack/prompts": "^1.7.0",
-    "@knocklabs/cli": "^1.8.0",
     "@react-router/dev": "8.3.0",
     "@tailwindcss/vite": "^4.1.13",
     "@types/better-sqlite3": "^7.6.13",
@@ -77,8 +74,7 @@
     "esbuild@0.25.12": true,
     "msw@2.15.0": true,
     "esbuild@0.28.2": true,
-    "fsevents@2.3.3": true,
-    "@swc/core@1.16.30": true
+    "fsevents@2.3.3": true
   },
   "overrides": {
     "dompurify": "3.4.17"
