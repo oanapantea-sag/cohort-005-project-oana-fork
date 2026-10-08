@@ -4,10 +4,13 @@ import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
 import { Toaster } from "sonner";
 import { getCurrentUserId, getDevCountry } from "~/lib/session";
-import { feedConfigFor } from "~/lib/notification-feed.server";
-import { NotificationFeedProvider } from "~/components/notification-feed/feed-provider";
-import { NotificationBell } from "~/components/notification-feed/feed-drawer";
 import { getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
+// PROTOTYPE — Notification Feed (#19)
+import { getNotificationFeedConfig } from "~/lib/notification-feed-prototype.server";
+import {
+  NotificationFeedProvider,
+  NotificationPrototypeSwitcher,
+} from "~/components/notification-feed-prototype";
 import { eq, and, or, sql, desc } from "drizzle-orm";
 import { db } from "~/db";
 import {
@@ -216,7 +219,9 @@ export async function loader({ request }: Route.LoaderArgs) {
     countryTierInfo,
     countries: COUNTRIES,
     isTeamAdmin: currentUserId ? isTeamAdmin(currentUserId) : false,
-    notificationFeed: currentUser ? await feedConfigFor(currentUser.id) : null,
+    notificationFeed: currentUserId
+      ? await getNotificationFeedConfig(currentUserId)
+      : null,
   };
 }
 
@@ -234,25 +239,25 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
 
   return (
     <NotificationFeedProvider config={notificationFeed}>
-      <div className="flex h-screen overflow-hidden">
-        <Sidebar
-          currentUser={currentUser}
-          recentCourses={recentCourses}
-          isTeamAdmin={userIsTeamAdmin}
-          headerSlot={<NotificationBell />}
-        />
-        <main className="flex-1 overflow-y-auto">
-          <Outlet />
-        </main>
-        <DevUI
-          users={users}
-          currentUser={currentUser}
-          devCountry={devCountry}
-          countryTierInfo={countryTierInfo}
-          countries={countries}
-        />
-        <Toaster position="bottom-right" richColors closeButton />
-      </div>
+    <div className="flex h-screen overflow-hidden">
+      <Sidebar
+        currentUser={currentUser}
+        recentCourses={recentCourses}
+        isTeamAdmin={userIsTeamAdmin}
+      />
+      <main className="flex-1 overflow-y-auto">
+        <Outlet />
+      </main>
+      <DevUI
+        users={users}
+        currentUser={currentUser}
+        devCountry={devCountry}
+        countryTierInfo={countryTierInfo}
+        countries={countries}
+      />
+      <Toaster position="bottom-right" richColors closeButton />
+      <NotificationPrototypeSwitcher />
+    </div>
     </NotificationFeedProvider>
   );
 }

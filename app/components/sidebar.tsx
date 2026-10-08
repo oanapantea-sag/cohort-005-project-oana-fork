@@ -3,6 +3,8 @@ import { useState, useEffect } from "react";
 import { cn } from "~/lib/utils";
 import { UserRole } from "~/db/schema";
 import { UserAvatar } from "~/components/user-avatar";
+// PROTOTYPE — Notification Feed (#19)
+import { NotificationSidebarHeaderSlot } from "~/components/notification-feed-prototype";
 import {
   BookOpen,
   ChartColumn,
@@ -41,8 +43,6 @@ interface SidebarProps {
   currentUser: CurrentUser | null;
   recentCourses?: RecentCourse[];
   isTeamAdmin?: boolean;
-  /** Rendered next to the logo, e.g. the Notification bell. */
-  headerSlot?: React.ReactNode;
 }
 
 interface NavItem {
@@ -119,7 +119,6 @@ export function Sidebar({
   currentUser,
   recentCourses = [],
   isTeamAdmin = false,
-  headerSlot,
 }: SidebarProps) {
   const currentUserRole = currentUser?.role ?? null;
   const [isDark, setIsDark] = useState(false);
@@ -143,7 +142,7 @@ export function Sidebar({
         <NavLink to="/" className="text-lg font-bold tracking-tight">
           Cadence
         </NavLink>
-        {headerSlot}
+        <NotificationSidebarHeaderSlot />
       </div>
 
       <nav className="flex-1 space-y-1 p-3">
