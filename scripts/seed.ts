@@ -2291,7 +2291,7 @@ This course is still in draft while the cluster examples are rewritten against t
     .values({
       teamId: team1.id,
       userId: bossy.id,
-      role: TeamMemberRole.Admin,
+      role: TeamMemberRole.TeamBuyer,
       createdAt: daysAgo(30),
     })
     .run();
@@ -2612,14 +2612,14 @@ This course is still in draft while the cluster examples are rewritten against t
   // bought and redeemed nothing yet.
 
   function createTeamPurchase(
-    adminEmail: string,
+    buyerEmail: string,
     course: typeof course1,
     seats: number,
     codePrefix: string,
     purchasedDaysAgo: number,
     redeemerEmails: string[]
   ) {
-    const teamAdmin = studentByEmail(adminEmail);
+    const teamBuyer = studentByEmail(buyerEmail);
 
     const [team] = db
       .insert(schema.teams)
@@ -2630,8 +2630,8 @@ This course is still in draft while the cluster examples are rewritten against t
     db.insert(schema.teamMembers)
       .values({
         teamId: team.id,
-        userId: teamAdmin.id,
-        role: TeamMemberRole.Admin,
+        userId: teamBuyer.id,
+        role: TeamMemberRole.TeamBuyer,
         createdAt: daysAgo(purchasedDaysAgo),
       })
       .run();
@@ -2639,7 +2639,7 @@ This course is still in draft while the cluster examples are rewritten against t
     const [purchase] = db
       .insert(schema.purchases)
       .values({
-        userId: teamAdmin.id,
+        userId: teamBuyer.id,
         courseId: course.id,
         amountPaid: course.price * seats,
         country: "US",
@@ -2673,15 +2673,6 @@ This course is still in draft while the cluster examples are rewritten against t
           redeemedAt: daysAgo(redeemedDaysAgo),
         })
         .where(eq(schema.coupons.id, teamCoupons[i].id))
-        .run();
-
-      db.insert(schema.teamMembers)
-        .values({
-          teamId: team.id,
-          userId: redeemer.id,
-          role: TeamMemberRole.Member,
-          createdAt: daysAgo(redeemedDaysAgo),
-        })
         .run();
 
       db.insert(schema.enrollments)

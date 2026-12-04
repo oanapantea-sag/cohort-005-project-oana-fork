@@ -38,8 +38,8 @@ export enum RefundStatus {
 }
 
 export enum TeamMemberRole {
-  Admin = "admin",
-  Member = "member",
+  // The person who bought the team's seats and hands them out as coupons.
+  TeamBuyer = "team_buyer",
 }
 
 // ─── Tables ───
