@@ -202,11 +202,60 @@ run_wizard() {
 
 TOTAL_STAGES=6
 
+# knock_status KEY URL [USER_TOKEN]: HTTP status Knock returns for a GET.
+knock_status() {
+  local args=(-s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1")
+  [[ -n "${3:-}" ]] && args+=(-H "X-Knock-User-Token: $3")
+  curl "${args[@]}" "$2" || true
+}
+
+# read_clipboard prints the clipboard. Long values must come from here: a
+# terminal truncates a pasted line at ~1024 bytes without warning.
+read_clipboard() {
+  if   command -v pbpaste        >/dev/null 2>&1; then pbpaste
+  elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -Command Get-Clipboard | tr -d '\r'
+  elif command -v wl-paste       >/dev/null 2>&1; then wl-paste --no-newline
+  elif command -v xclip          >/dev/null 2>&1; then xclip -selection clipboard -o
+  else return 1; fi
+}
+
+# valid_signing_key B64 succeeds if it decodes to a complete private key.
+valid_signing_key() {
+  printf '%s' "$1" | base64 -d 2>/dev/null | openssl pkey -noout >/dev/null 2>&1
+}
+
+_b64url() { base64 | tr -d '=\n' | tr '/+' '_-'; }
+
+# sign_user_token B64_KEY USER_ID prints a 5-minute RS256 Knock user token.
+sign_user_token() {
+  local key now input
+  key=$(mktemp); printf '%s' "$1" | base64 -d > "$key"
+  now=$(date +%s)
+  input="$(printf '{"alg":"RS256","typ":"JWT"}' | _b64url).$(printf '{"sub":"%s","iat":%s,"exp":%s}' "$2" "$now" "$((now + 300))" | _b64url)"
+  printf '%s.%s' "$input" "$(printf '%s' "$input" | openssl dgst -sha256 -sign "$key" | _b64url)"
+  rm -f "$key"
+}
+
 banner "Knock setup for Cadence Notifications"
 
-stage "Knock: account"
+stage "Knock: account and region"
 say "Cadence sends Notifications through Knock. You need a free Developer account."
-open_url "https://dashboard.knock.app"
+say "Knock accounts live in one region, chosen at sign-up and fixed for good."
+while :; do
+  ask KNOCK_REGION "Region of your Knock account (us or eu):"
+  KNOCK_REGION=$(printf '%s' "$KNOCK_REGION" | tr '[:upper:]' '[:lower:]')
+  [[ "$KNOCK_REGION" == us || "$KNOCK_REGION" == eu ]] && break
+  warn "Type us or eu."
+done
+if [[ "$KNOCK_REGION" == eu ]]; then
+  DASHBOARD="https://dashboard.eu.knock.app"; KNOCK_BASE_URL="https://api.eu.knock.app"
+else
+  DASHBOARD="https://dashboard.knock.app"; KNOCK_BASE_URL="https://api.knock.app"
+fi
+write_env KNOCK_REGION "$KNOCK_REGION"
+write_env KNOCK_BASE_URL "$KNOCK_BASE_URL"
+note "The Knock Node SDK reads KNOCK_BASE_URL; the browser feed client needs it as its host."
+open_url "$DASHBOARD"
 step "Sign up (or sign in) and finish creating your Knock account."
 note "You need the owner or admin role on the account for the next stages."
 pause "Press Enter once you're in the Knock dashboard."
@@ -214,7 +263,7 @@ pause "Press Enter once you're in the Knock dashboard."
 stage "Knock: enable environments"
 say "A new Knock account only has a Production environment."
 say "We develop against a separate Development environment, which you get by enabling environments."
-open_url "https://dashboard.knock.app/~/settings/environments"
+open_url "$DASHBOARD/~/settings/environments"
 note "Skip this if the page already lists a Development environment."
 warn "Enabling environments can't be undone."
 if confirm "Development already exists, or you've clicked 'Enable environments' and confirmed?"; then
@@ -231,35 +280,65 @@ note "Knock's docs don't say where the picker is; look near the top of the sideb
 pause "Press Enter once the dashboard shows Development."
 
 stage "Knock: API keys"
-open_url "https://dashboard.knock.app"
+open_url "$DASHBOARD"
 step "In the left sidebar, go to Platform → API keys (still in Development)."
 step "Copy the public key (starts with pk_)."
-ask KNOCK_PUBLIC_API_KEY "Paste the public API key:"
+while :; do
+  ask KNOCK_PUBLIC_API_KEY "Paste the public API key:"
+  [[ "$KNOCK_PUBLIC_API_KEY" == pk_* ]] && break
+  warn "That doesn't start with pk_. Copy the public key again."
+done
 write_env KNOCK_PUBLIC_API_KEY "$KNOCK_PUBLIC_API_KEY"
 step "Copy the secret key (starts with sk_)."
-ask_secret KNOCK_API_KEY "Paste the secret API key:"
+while :; do
+  ask_secret KNOCK_API_KEY "Paste the secret API key:"
+  code=$(knock_status "$KNOCK_API_KEY" "$KNOCK_BASE_URL/v1/users?page_size=1")
+  if [[ "$code" == 200 ]]; then say "Knock accepted the secret key."; break; fi
+  warn "Knock rejected the secret key (HTTP $code). Check the region and that you're in Development."
+  confirm "Save it anyway?" && break
+done
 write_env KNOCK_API_KEY "$KNOCK_API_KEY"
 note "KNOCK_API_KEY is the variable the Knock Node SDK reads by default."
 
 stage "Knock: signing key"
 say "The server signs a user token for whoever is in the session (DevUI switcher included)."
-step "On the same Platform → API keys page, find Application Signing Keys."
-step "Generate a signing key."
-warn "Knock shows the private key only once. If you lose it, you have to generate a new one."
-step "Copy the single-line Base-64 version, not the multi-line PEM under 'Advanced'."
-ask_secret KNOCK_SIGNING_KEY "Paste the Base-64 signing key:"
+if valid_signing_key "$(_existing KNOCK_SIGNING_KEY || true)" && ! confirm "A valid signing key is already saved. Replace it?"; then
+  KNOCK_SIGNING_KEY=$(_existing KNOCK_SIGNING_KEY)
+else
+  step "On the same Platform → API keys page, find Application Signing Keys and generate a key."
+  warn "Knock shows the private key only once. If you lose it, you have to generate a new one."
+  step "Copy the single-line Base-64 version, not the multi-line PEM under 'Advanced'."
+  note "The key is too long to paste into a terminal, so the wizard reads it from your clipboard."
+  while :; do
+    pause "Copy the Base-64 signing key, then press Enter."
+    KNOCK_SIGNING_KEY=$(read_clipboard | tr -d '[:space:]' || true)
+    if [[ -z "$KNOCK_SIGNING_KEY" ]]; then
+      warn "Couldn't read the clipboard. Save the key to a file and enter its path instead."
+      ask KEY_FILE "Path to a file holding the Base-64 key:"
+      KNOCK_SIGNING_KEY=$(tr -d '[:space:]' < "$KEY_FILE" 2>/dev/null || true)
+    fi
+    if valid_signing_key "$KNOCK_SIGNING_KEY"; then say "That's a complete private key."; break; fi
+    warn "That isn't a complete Base-64 private key (${#KNOCK_SIGNING_KEY} characters). Copy it again."
+    note "If you've lost it, generate a new signing key in the dashboard."
+  done
+fi
 write_env KNOCK_SIGNING_KEY "$KNOCK_SIGNING_KEY"
 note "signUserToken in the Knock Node SDK reads KNOCK_SIGNING_KEY by default."
 
 stage "Knock: in-app feed channel"
 say "The Notification Feed reads from a Knock in-app feed channel."
-open_url "https://dashboard.knock.app/~/settings/integrations/channels"
+open_url "$DASHBOARD/~/settings/integrations/channels"
 step "Under Channels and sources, click Create channel and choose the In-app feed type."
 step "Name it something like 'Cadence feed' and save it (it exists in every environment)."
 note "Skip creating one if an in-app feed channel already exists."
 step "Open the channel and copy its channel ID."
 ask KNOCK_FEED_CHANNEL_ID "Paste the in-app feed channel ID:"
 write_env KNOCK_FEED_CHANNEL_ID "$KNOCK_FEED_CHANNEL_ID"
+say "Checking the feed the way Cadence will read it: public key plus a signed user token…"
+code=$(knock_status "$KNOCK_PUBLIC_API_KEY" "$KNOCK_BASE_URL/v1/users/setup-check/feeds/$KNOCK_FEED_CHANNEL_ID" \
+  "$(sign_user_token "$KNOCK_SIGNING_KEY" setup-check)")
+if [[ "$code" == 200 ]]; then say "Knock served the feed: public key, signing key and channel all work."
+else warn "Knock didn't serve the feed (HTTP $code). Check the channel ID, public key and signing key, then re-run."; fi
 
 finish
 say "Knock is ready. Your keys are in $ENV_FILE, which is gitignored."
