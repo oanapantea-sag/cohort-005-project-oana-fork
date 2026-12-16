@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
+import { toast } from "sonner";
 import {
   Bell,
   CheckCircle2,
@@ -13,12 +14,24 @@ import {
   XCircle,
 } from "lucide-react";
 import { cn } from "~/lib/utils";
-import { badgeLabel, timeAgo, type FeedRow } from "~/lib/notification-feed";
-import { useNotificationFeed, type FeedState } from "./feed-provider";
+import {
+  badgeLabel,
+  showMoreCount,
+  timeAgo,
+  toastBurst,
+  type FeedRow,
+} from "~/lib/notification-feed";
+import {
+  useNotificationFeed,
+  type FeedSection,
+  type FeedState,
+} from "./feed-provider";
 
-// ─── Notification bell and drawer ───
+// ─── Notification bell, drawer and toasts ───
 // The bell sits next to the Cadence logo and shows the unseen count. It
-// opens a drawer over the current page listing the Feed, newest first.
+// opens a drawer over the current page with one section per category, each
+// paged on its own. Notifications that arrive live get a toast whose "View"
+// opens the drawer; a burst collapses into one summary toast after 3.
 
 const KIND_ICONS: Record<
   string,
@@ -34,9 +47,21 @@ const KIND_ICONS: Record<
   first_rating: Star,
 };
 
+/** Sonner updates the toast with this id instead of stacking new ones. */
+const BURST_TOAST_ID = "notification-burst";
+
 function KindIcon({ kind, className }: { kind: string; className?: string }) {
   const Icon = KIND_ICONS[kind] ?? MessageSquare;
   return <Icon className={className} />;
+}
+
+function Sentence({ notification }: { notification: FeedRow }) {
+  return (
+    <>
+      <span className="font-semibold">{notification.actorName}</span>{" "}
+      {notification.text}
+    </>
+  );
 }
 
 /** The bell and its drawer. Renders nothing when Knock isn't configured. */
@@ -44,15 +69,42 @@ export function NotificationBell() {
   const feed = useNotificationFeed();
   const [open, setOpen] = useState(false);
 
+  // Read inside the toast's "View", which outlives the render it came from.
+  const feedRef = useRef(feed);
+  feedRef.current = feed;
+
+  const onArrival = feed?.onArrival;
+  useEffect(() => {
+    if (!onArrival) return;
+    const burst = toastBurst();
+    const view = { label: "View", onClick: () => openDrawer() };
+    return onArrival((notifications) => {
+      for (const notification of notifications) {
+        const next = burst.next();
+        if (next.kind === "single") {
+          toast(<Sentence notification={notification} />, {
+            description: notification.courseTitle ?? undefined,
+            action: view,
+          });
+        } else {
+          toast(
+            `${next.more} more new notification${next.more === 1 ? "" : "s"}`,
+            { id: BURST_TOAST_ID, action: view }
+          );
+        }
+      }
+    });
+  }, [onArrival]);
+
+  function openDrawer() {
+    setOpen(true);
+    const current = feedRef.current;
+    if (current && current.unseen > 0) current.markAllSeen();
+  }
+
   if (!feed) return null;
 
   const badge = badgeLabel(feed.unseen);
-
-  function openDrawer() {
-    if (!feed) return;
-    setOpen(true);
-    if (feed.unseen > 0) feed.markAllSeen();
-  }
 
   return (
     <>
@@ -135,14 +187,14 @@ function FeedDrawer({
           </div>
         </header>
         <div className="flex-1 overflow-y-auto">
-          <FeedList feed={feed} onFollow={follow} />
+          <FeedSections feed={feed} onFollow={follow} />
         </div>
       </aside>
     </div>
   );
 }
 
-function FeedList({
+function FeedSections({
   feed,
   onFollow,
 }: {
@@ -157,7 +209,8 @@ function FeedList({
     );
   }
 
-  if (feed.notifications.length === 0) {
+  const nonEmpty = feed.sections.filter((section) => section.total > 0);
+  if (nonEmpty.length === 0) {
     return (
       <div className="px-5 py-16 text-center text-sm text-muted-foreground">
         You're all caught up
@@ -167,52 +220,107 @@ function FeedList({
 
   const now = new Date();
   return (
-    <ul>
-      {feed.notifications.map((notification) => (
-        <li key={notification.id} className="group relative border-b">
-          <button
-            type="button"
-            onClick={() => onFollow(notification)}
-            className="flex w-full gap-3 px-5 py-3 text-left hover:bg-muted"
-          >
-            <KindIcon
-              kind={notification.kind}
-              className={cn(
-                "mt-0.5 size-4 shrink-0",
-                notification.read ? "text-muted-foreground" : "text-primary"
-              )}
-            />
-            <div className="min-w-0 flex-1 pr-6">
-              <div
-                className={cn(
-                  "text-sm",
-                  notification.read ? "text-muted-foreground" : "font-semibold"
-                )}
-              >
-                <span className="font-semibold">{notification.actorName}</span>{" "}
-                {notification.text}
-              </div>
-              {notification.excerpt && !notification.read && (
-                <div className="mt-1 truncate text-xs text-muted-foreground">
-                  "{notification.excerpt}"
-                </div>
-              )}
-              <div className="mt-1 text-xs text-muted-foreground">
-                {timeAgo(notification.insertedAt, now)}
-              </div>
-            </div>
-          </button>
-          <button
-            type="button"
-            title="Dismiss"
-            aria-label="Dismiss"
-            onClick={() => feed.archive(notification.id)}
-            className="absolute right-4 top-3 rounded p-1 text-muted-foreground opacity-0 hover:bg-background focus:opacity-100 group-hover:opacity-100"
-          >
-            <X className="size-3.5" />
-          </button>
-        </li>
+    <>
+      {nonEmpty.map((section) => (
+        <CategorySection
+          key={section.category}
+          section={section}
+          now={now}
+          onFollow={onFollow}
+          onArchive={feed.archive}
+          onLoadMore={() => feed.loadMore(section.category)}
+        />
       ))}
-    </ul>
+    </>
+  );
+}
+
+function CategorySection({
+  section,
+  now,
+  onFollow,
+  onArchive,
+  onLoadMore,
+}: {
+  section: FeedSection;
+  now: Date;
+  onFollow: (notification: FeedRow) => void;
+  onArchive: (id: string) => void;
+  onLoadMore: () => void;
+}) {
+  const more = showMoreCount({
+    total: section.total,
+    shown: section.notifications.length,
+  });
+
+  return (
+    <section aria-label={section.label} className="border-b">
+      <h3 className="sticky top-0 flex items-center justify-between bg-muted/80 px-5 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur">
+        {section.label}
+        {section.unread > 0 && (
+          <span
+            title={`${section.unread} unread`}
+            className="rounded-full bg-primary px-1.5 text-[10px] text-primary-foreground"
+          >
+            {section.unread}
+          </span>
+        )}
+      </h3>
+      <ul>
+        {section.notifications.map((notification) => (
+          <li key={notification.id} className="group relative">
+            <button
+              type="button"
+              onClick={() => onFollow(notification)}
+              className="flex w-full gap-3 px-5 py-3 text-left hover:bg-muted"
+            >
+              <KindIcon
+                kind={notification.kind}
+                className={cn(
+                  "mt-0.5 size-4 shrink-0",
+                  notification.read ? "text-muted-foreground" : "text-primary"
+                )}
+              />
+              <div className="min-w-0 flex-1 pr-6">
+                <div
+                  className={cn(
+                    "text-sm",
+                    notification.read ? "text-muted-foreground" : "font-medium"
+                  )}
+                >
+                  <Sentence notification={notification} />
+                </div>
+                {notification.excerpt && !notification.read && (
+                  <div className="mt-1 truncate text-xs text-muted-foreground">
+                    "{notification.excerpt}"
+                  </div>
+                )}
+                <div className="mt-1 text-xs text-muted-foreground">
+                  {timeAgo(notification.insertedAt, now)}
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              title="Dismiss"
+              aria-label="Dismiss"
+              onClick={() => onArchive(notification.id)}
+              className="absolute right-4 top-3 rounded p-1 text-muted-foreground opacity-0 hover:bg-background focus:opacity-100 group-hover:opacity-100"
+            >
+              <X className="size-3.5" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {section.hasMore && more > 0 && (
+        <button
+          type="button"
+          onClick={onLoadMore}
+          className="w-full px-5 py-2 text-left text-xs font-medium text-primary hover:bg-muted"
+        >
+          Show {more} more
+        </button>
+      )}
+    </section>
   );
 }

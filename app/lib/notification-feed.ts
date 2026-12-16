@@ -3,6 +3,7 @@
 // and no secrets here, so it is safe in the client bundle.
 
 import type { FeedItem } from "@knocklabs/client";
+import type { NotificationCategory } from "~/lib/notifications.server";
 
 /** Returned by the app layout's loader; see notification-feed.server.ts. */
 export type FeedConfig = {
@@ -23,6 +24,7 @@ export type FeedRow = {
   /** Follows the actor's name: "<actor> <text>". */
   text: string;
   excerpt: string | null;
+  courseTitle: string | null;
   /** Where clicking the Notification goes; null if it has none. */
   url: string | null;
   read: boolean;
@@ -47,10 +49,47 @@ export function toFeedRow(item: FeedItem): FeedRow {
     actorName: textOf(data, "actor_name") ?? "",
     text: textOf(data, "text") ?? "",
     excerpt: textOf(data, "excerpt"),
+    courseTitle: textOf(data, "course_title"),
     url: textOf(data, "url"),
     read: item.read_at !== null,
     insertedAt: item.inserted_at,
   };
+}
+
+/**
+ * The drawer's sections, in order. Each is one Knock workflow category
+ * (see NOTIFICATION_CATEGORIES in notifications.server.ts).
+ */
+export const FEED_CATEGORIES: readonly {
+  category: NotificationCategory;
+  label: string;
+}[] = [
+  { category: "refunds", label: "Refunds" },
+  { category: "enrollments", label: "Enrollments and seats" },
+  { category: "comments", label: "Comments" },
+  { category: "ratings", label: "Ratings" },
+];
+
+/** Each section shows this many Notifications, then "Show N more". */
+export const SECTION_PAGE_SIZE = 5;
+
+/** The drawer sections a Feed item belongs to, from its workflow. */
+export function feedCategoriesOf(item: FeedItem): NotificationCategory[] {
+  const categories: readonly string[] = item.source.categories;
+  return FEED_CATEGORIES.map(({ category }) => category).filter((category) =>
+    categories.includes(category)
+  );
+}
+
+/** How many a section's "Show N more" offers: the next page, or what's left. */
+export function showMoreCount({
+  total,
+  shown,
+}: {
+  total: number;
+  shown: number;
+}): number {
+  return Math.max(0, Math.min(SECTION_PAGE_SIZE, total - shown));
 }
 
 /** The bell's badge for an unseen count: none at 0, capped at "9+". */
@@ -69,4 +108,31 @@ export function timeAgo(iso: string, now: Date): string {
   if (seconds < 60 * 60) return `${Math.floor(seconds / 60)}m ago`;
   if (seconds < 24 * 60 * 60) return `${Math.floor(seconds / 3600)}h ago`;
   return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+/** What to show for one Notification that arrives live. */
+export type BurstToast = { kind: "single" } | { kind: "summary"; more: number };
+
+const BURST_LIMIT = 3;
+const BURST_WINDOW_MS = 5_000;
+
+/**
+ * Keeps a burst of live Notifications from flooding the screen: the first 3
+ * get a toast each, the rest collapse into one summary toast counting them.
+ * A burst ends once 5 s pass without a new Notification.
+ */
+export function toastBurst() {
+  let count = 0;
+  let lastAt = -Infinity;
+  return {
+    next(): BurstToast {
+      const now = Date.now();
+      if (now - lastAt >= BURST_WINDOW_MS) count = 0;
+      lastAt = now;
+      count += 1;
+      return count <= BURST_LIMIT
+        ? { kind: "single" }
+        : { kind: "summary", more: count - BURST_LIMIT };
+    },
+  };
 }

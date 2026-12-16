@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedItem } from "@knocklabs/client";
-import { badgeLabel, timeAgo, toFeedRow } from "~/lib/notification-feed";
+import {
+  badgeLabel,
+  feedCategoriesOf,
+  showMoreCount,
+  timeAgo,
+  toastBurst,
+  toFeedRow,
+} from "~/lib/notification-feed";
 
 function feedItem(overrides: Partial<FeedItem> = {}): FeedItem {
   return {
@@ -44,6 +51,7 @@ describe("toFeedRow", () => {
       actorName: "Pat Admin",
       text: "declined your refund for Test Course",
       excerpt: "You finished the course.",
+      courseTitle: "Test Course",
       url: "/settings",
       read: false,
       insertedAt: "2026-12-16T11:00:00Z",
@@ -99,5 +107,97 @@ describe("timeAgo", () => {
 
   it("treats a timestamp slightly in the future as just now", () => {
     expect(timeAgo("2026-12-16T12:00:05Z", now)).toBe("just now");
+  });
+});
+
+describe("feedCategoriesOf", () => {
+  it("names the drawer sections a Notification belongs to, from its workflow's categories", () => {
+    expect(feedCategoriesOf(feedItem())).toEqual(["refunds"]);
+  });
+
+  it("ignores categories the drawer has no section for", () => {
+    const item = feedItem({
+      source: {
+        key: "lesson_comment",
+        version_id: "v1",
+        categories: ["comments", "marketing"],
+      },
+    });
+
+    expect(feedCategoriesOf(item)).toEqual(["comments"]);
+  });
+});
+
+describe("showMoreCount", () => {
+  it("offers the next page of 5 while more than 5 are left", () => {
+    expect(showMoreCount({ total: 120, shown: 5 })).toBe(5);
+  });
+
+  it("offers only what is left on the last page", () => {
+    expect(showMoreCount({ total: 12, shown: 10 })).toBe(2);
+  });
+
+  it("offers nothing once every Notification is shown", () => {
+    expect(showMoreCount({ total: 5, shown: 5 })).toBe(0);
+  });
+});
+
+describe("toastBurst", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-16T12:00:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("toasts the first 3 Notifications of a burst one by one", () => {
+    const burst = toastBurst();
+
+    expect(burst.next()).toEqual({ kind: "single" });
+    vi.advanceTimersByTime(1000);
+    expect(burst.next()).toEqual({ kind: "single" });
+    vi.advanceTimersByTime(1000);
+    expect(burst.next()).toEqual({ kind: "single" });
+  });
+
+  it("collapses the rest of a burst into one summary that counts them", () => {
+    const burst = toastBurst();
+    burst.next();
+    burst.next();
+    burst.next();
+
+    expect(burst.next()).toEqual({ kind: "summary", more: 1 });
+    vi.advanceTimersByTime(4000);
+    expect(burst.next()).toEqual({ kind: "summary", more: 2 });
+    vi.advanceTimersByTime(4000);
+    expect(burst.next()).toEqual({ kind: "summary", more: 3 });
+  });
+
+  it("starts a new burst once 5 s pass without a new Notification", () => {
+    const burst = toastBurst();
+    burst.next();
+    burst.next();
+    burst.next();
+    burst.next();
+
+    vi.advanceTimersByTime(5000);
+
+    expect(burst.next()).toEqual({ kind: "single" });
+    expect(burst.next()).toEqual({ kind: "single" });
+    expect(burst.next()).toEqual({ kind: "single" });
+    expect(burst.next()).toEqual({ kind: "summary", more: 1 });
+  });
+
+  it("keeps the burst going while Notifications arrive less than 5 s apart", () => {
+    const burst = toastBurst();
+    burst.next();
+    vi.advanceTimersByTime(4999);
+    burst.next();
+    vi.advanceTimersByTime(4999);
+    burst.next();
+    vi.advanceTimersByTime(4999);
+
+    expect(burst.next()).toEqual({ kind: "summary", more: 1 });
   });
 });
