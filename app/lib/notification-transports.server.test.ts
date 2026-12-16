@@ -1,11 +1,14 @@
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createServer, type Server } from "node:http";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NotificationKind } from "~/db/schema";
 import type { OutgoingNotification } from "./notification-sender.server";
 import {
+  createKnockClient,
   fileNotificationTransport,
+  knockNotificationTransport,
   toKnockTrigger,
 } from "./notification-transports.server";
 
@@ -44,6 +47,52 @@ describe("the Knock trigger for a Notification", () => {
       },
       options: { idempotencyKey: "0b6b7e2e-4f8c-4c1e-9a55-1d2f3e4a5b6c" },
     });
+  });
+});
+
+describe("the Knock transport", () => {
+  type Received = { path: string; idempotencyKey: string | undefined };
+  let server: Server;
+  let received: Received[];
+  let baseURL: string;
+
+  beforeEach(async () => {
+    received = [];
+    server = createServer((request, response) => {
+      received.push({
+        path: request.url ?? "",
+        idempotencyKey: request.headers["idempotency-key"]?.toString(),
+      });
+      response.writeHead(503, { "content-type": "application/json" });
+      response.end(JSON.stringify({ message: "Service Unavailable" }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No port");
+    baseURL = `http://127.0.0.1:${address.port}`;
+  });
+
+  afterEach(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  it("tries Knock once per send, keyed by the row's id, and leaves retrying to the outbox", async () => {
+    const transport = knockNotificationTransport(
+      createKnockClient("sk_test", baseURL)
+    );
+
+    await expect(transport.send(declined)).rejects.toThrow();
+
+    expect(received).toEqual([
+      {
+        path: "/v1/workflows/refund_declined/trigger",
+        idempotencyKey: declined.id,
+      },
+    ]);
+  });
+
+  it("gives up on a call to Knock after 5 seconds", () => {
+    expect(createKnockClient("sk_test", baseURL).timeout).toBe(5_000);
   });
 });
 

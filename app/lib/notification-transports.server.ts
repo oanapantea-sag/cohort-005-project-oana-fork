@@ -71,16 +71,24 @@ export function fileNotificationTransport(
   };
 }
 
+/**
+ * A Knock client that makes each call once and gives up after 5 s, so a slow
+ * or down Knock can't hold up a sending pass. The outbox does the retrying.
+ */
+export function createKnockClient(apiKey: string, baseURL: string): Knock {
+  return new Knock({
+    apiKey,
+    baseURL,
+    timeout: SEND_TIMEOUT_MS,
+    maxRetries: 0,
+  });
+}
+
 export function defaultNotificationTransport(): NotificationTransport {
   const apiKey = process.env.KNOCK_API_KEY;
   if (!apiKey) return fileNotificationTransport(".outbox/notifications");
 
   return knockNotificationTransport(
-    new Knock({
-      apiKey,
-      baseURL: process.env.KNOCK_BASE_URL || KNOCK_EU_HOST,
-      timeout: SEND_TIMEOUT_MS,
-      maxRetries: 0,
-    })
+    createKnockClient(apiKey, process.env.KNOCK_BASE_URL || KNOCK_EU_HOST)
   );
 }
