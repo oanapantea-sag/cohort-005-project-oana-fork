@@ -1,5 +1,5 @@
 import { signUserToken } from "@knocklabs/node";
-import { KNOCK_EU_HOST } from "~/lib/notification-transports.server";
+import { knockHost } from "~/lib/notification-transports.server";
 import type { FeedConfig } from "~/lib/notification-feed";
 
 // ─── Notification Feed configuration ───
@@ -33,7 +33,7 @@ export async function feedConfigFor(
   const knockUserId = String(userId);
   return {
     publicKey,
-    host: env.KNOCK_BASE_URL || KNOCK_EU_HOST,
+    host: knockHost(env),
     channelId,
     userId: knockUserId,
     userToken: await signUserToken(knockUserId, {

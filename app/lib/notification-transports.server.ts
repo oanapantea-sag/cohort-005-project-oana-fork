@@ -13,6 +13,11 @@ import type {
 /** Cadence's keys only work on Knock's EU region; the SDK defaults to the US. */
 export const KNOCK_EU_HOST = "https://api.eu.knock.app";
 
+/** Knock's API host: KNOCK_BASE_URL when set, else the EU region. */
+export function knockHost(env: { KNOCK_BASE_URL?: string } = process.env) {
+  return env.KNOCK_BASE_URL || KNOCK_EU_HOST;
+}
+
 /** How long one send may take. The outbox does the retrying, not the SDK. */
 export const SEND_TIMEOUT_MS = 5_000;
 
@@ -28,7 +33,9 @@ export type KnockTrigger = {
  * updates them in Knock), and the row's id as the Idempotency-Key, so a
  * retried send never reaches the Feed twice.
  */
-export function toKnockTrigger(notification: OutgoingNotification): KnockTrigger {
+export function toKnockTrigger(
+  notification: OutgoingNotification
+): KnockTrigger {
   return {
     workflowKey: notification.kind,
     body: {
@@ -48,7 +55,9 @@ export function toKnockTrigger(notification: OutgoingNotification): KnockTrigger
   };
 }
 
-export function knockNotificationTransport(knock: Knock): NotificationTransport {
+export function knockNotificationTransport(
+  knock: Knock
+): NotificationTransport {
   return {
     async send(notification) {
       const { workflowKey, body, options } = toKnockTrigger(notification);
@@ -88,7 +97,5 @@ export function defaultNotificationTransport(): NotificationTransport {
   const apiKey = process.env.KNOCK_API_KEY;
   if (!apiKey) return fileNotificationTransport(".outbox/notifications");
 
-  return knockNotificationTransport(
-    createKnockClient(apiKey, process.env.KNOCK_BASE_URL || KNOCK_EU_HOST)
-  );
+  return knockNotificationTransport(createKnockClient(apiKey, knockHost()));
 }
