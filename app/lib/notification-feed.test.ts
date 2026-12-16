@@ -3,6 +3,7 @@ import type { FeedItem } from "@knocklabs/client";
 import {
   badgeLabel,
   feedCategoriesOf,
+  fetchFreshUserToken,
   showMoreCount,
   timeAgo,
   toastBurst,
@@ -198,5 +199,32 @@ describe("toastBurst", () => {
     }
 
     expect(toasts).toEqual(Array(8).fill({ kind: "single" }));
+  });
+});
+
+describe("fetchFreshUserToken", () => {
+  function answering(status: number, body: unknown) {
+    return vi.fn(
+      async (_url: string) => new Response(JSON.stringify(body), { status })
+    );
+  }
+
+  it("fetches a newly signed token for the signed-in user", async () => {
+    const fetchToken = answering(200, { userId: "42", userToken: "new.jwt" });
+
+    expect(await fetchFreshUserToken("42", fetchToken)).toBe("new.jwt");
+    expect(fetchToken).toHaveBeenCalledWith("/api/notification-token");
+  });
+
+  it("gives no token when the server refuses", async () => {
+    const fetchToken = answering(401, "Unauthorized");
+
+    expect(await fetchFreshUserToken("42", fetchToken)).toBeUndefined();
+  });
+
+  it("gives no token signed for a different user", async () => {
+    const fetchToken = answering(200, { userId: "7", userToken: "other.jwt" });
+
+    expect(await fetchFreshUserToken("42", fetchToken)).toBeUndefined();
   });
 });

@@ -3,6 +3,7 @@
 // and no secrets here, so it is safe in the client bundle.
 
 import type { FeedItem } from "@knocklabs/client";
+import { z } from "zod";
 import type { NotificationCategory } from "~/lib/notifications.server";
 
 /** Returned by the app layout's loader; see notification-feed.server.ts. */
@@ -15,6 +16,31 @@ export type FeedConfig = {
   /** RS256 token signed for `userId`, valid for one hour. */
   userToken: string;
 };
+
+/** Answers with a freshly signed user token for the signed-in user. */
+export const USER_TOKEN_PATH = "/api/notification-token";
+
+const freshTokenSchema = z.object({
+  userId: z.string(),
+  userToken: z.string(),
+});
+
+/**
+ * Fetches a newly signed user token, for Knock to swap in before the current
+ * one expires. Undefined when the server refuses or the session has moved to
+ * another user, so Knock keeps the old token rather than reading someone
+ * else's Feed.
+ */
+export async function fetchFreshUserToken(
+  userId: string,
+  fetchToken: (url: string) => Promise<Response> = fetch
+): Promise<string | undefined> {
+  const response = await fetchToken(USER_TOKEN_PATH);
+  if (!response.ok) return undefined;
+  const parsed = freshTokenSchema.safeParse(await response.json());
+  if (!parsed.success || parsed.data.userId !== userId) return undefined;
+  return parsed.data.userToken;
+}
 
 /** One Notification as the drawer shows it. */
 export type FeedRow = {

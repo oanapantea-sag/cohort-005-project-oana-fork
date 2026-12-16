@@ -14,6 +14,7 @@ import KnockClient, {
 import {
   FEED_CATEGORIES,
   feedCategoriesOf,
+  fetchFreshUserToken,
   SECTION_PAGE_SIZE,
   toFeedRow,
   type FeedConfig,
@@ -100,9 +101,10 @@ export function NotificationFeedProvider({
   const feedsRef = useRef<Feeds | null>(null);
   const listenersRef = useRef(new Set<ArrivalListener>());
 
-  // The loader re-signs the token on every navigation. Keep the newest one
-  // for Knock to pick up before the current one expires, without rebuilding
-  // the client (which would drop the live connection).
+  // The client starts with the token the loader signed. Before it expires,
+  // Knock asks for a freshly signed one from the server (an idle tab never
+  // re-runs the loader), without rebuilding the client, which would drop the
+  // live connection.
   const tokenRef = useRef(config?.userToken);
   tokenRef.current = config?.userToken;
 
@@ -118,7 +120,8 @@ export function NotificationFeedProvider({
     client.authenticate(userId, tokenRef.current, {
       // Cadence's sender identifies users when it triggers; nothing to add.
       identificationStrategy: "skip",
-      onUserTokenExpiring: async () => tokenRef.current,
+      onUserTokenExpiring: () =>
+        fetchFreshUserToken(userId).catch(() => undefined),
     });
 
     const main = client.feeds.initialize(channelId, {
@@ -261,8 +264,7 @@ export function NotificationFeedProvider({
   });
 
   const value: FeedState = {
-    ready:
-      snapshot.main !== null && sections.length === FEED_CATEGORIES.length,
+    ready: snapshot.main !== null && sections.length === FEED_CATEGORIES.length,
     unread: snapshot.main?.unread ?? 0,
     unseen: snapshot.main?.unseen ?? 0,
     sections,
