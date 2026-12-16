@@ -86,9 +86,9 @@ describe("createComment", () => {
   });
 
   it("refuses a parent that does not exist", () => {
-    expect(() =>
-      createComment(db, base.user.id, lessonId, 9999, "Hi")
-    ).toThrow("Parent comment not found");
+    expect(() => createComment(db, base.user.id, lessonId, 9999, "Hi")).toThrow(
+      "Parent comment not found"
+    );
   });
 
   it("refuses a parent on a different lesson", () => {

@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { Db, Tx } from "~/db";
-import { courses, enrollments, purchases } from "~/db/schema";
+import { coupons, courses, enrollments, purchases } from "~/db/schema";
+import { getSeatAvailability } from "~/lib/refunds.server";
 
 // ─── Enrollments ───
 // The two ways a Student gains an Enrollment: an Individual Purchase, or
@@ -61,5 +62,76 @@ export function enrollThroughIndividualPurchase(
       .get();
 
     return { purchase, enrollment };
+  });
+}
+
+export const SEAT_ON_HOLD =
+  "This seat can't be claimed right now. Ask the person who shared it with you.";
+export const SEAT_REFUNDED =
+  "This seat is no longer available. Ask the person who shared it with you.";
+
+export type ClaimSeatResult =
+  { ok: true; enrollment: Enrollment } | { ok: false; error: string };
+
+/**
+ * Claims the Seat with this code for a Student and gives them an Enrollment —
+ * the Seat is marked claimed and the Enrollment written together, or neither.
+ * A Student may only claim from the buyer's country.
+ */
+export function claimSeat(
+  db: Db,
+  code: string,
+  userId: number,
+  userCountry: string,
+  now: Date
+): ClaimSeatResult {
+  return db.transaction((tx): ClaimSeatResult => {
+    const seat = tx.select().from(coupons).where(eq(coupons.code, code)).get();
+    if (!seat) {
+      return { ok: false, error: "Coupon not found" };
+    }
+
+    if (seat.redeemedByUserId !== null) {
+      return { ok: false, error: "Coupon has already been redeemed" };
+    }
+
+    const availability = getSeatAvailability(tx, seat);
+    if (availability === "on_hold") {
+      return { ok: false, error: SEAT_ON_HOLD };
+    }
+    if (availability === "refunded") {
+      return { ok: false, error: SEAT_REFUNDED };
+    }
+
+    if (findEnrollment(tx, userId, seat.courseId)) {
+      return { ok: false, error: "You are already enrolled in this course" };
+    }
+
+    const purchase = tx
+      .select()
+      .from(purchases)
+      .where(eq(purchases.id, seat.purchaseId))
+      .get();
+
+    if (purchase?.country && purchase.country !== userCountry) {
+      return {
+        ok: false,
+        error:
+          "This coupon can only be redeemed from the same country as the purchaser",
+      };
+    }
+
+    tx.update(coupons)
+      .set({ redeemedByUserId: userId, redeemedAt: now.toISOString() })
+      .where(eq(coupons.id, seat.id))
+      .run();
+
+    const enrollment = tx
+      .insert(enrollments)
+      .values({ userId, courseId: seat.courseId })
+      .returning()
+      .get();
+
+    return { ok: true, enrollment };
   });
 }
