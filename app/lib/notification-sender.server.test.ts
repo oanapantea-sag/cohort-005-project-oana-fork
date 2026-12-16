@@ -307,4 +307,81 @@ describe("sending while Knock is down", () => {
       30 + 183 * minute,
     ]);
   });
+
+  it("marks a row failed and logs it after 10 failed attempts, then stops retrying", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    queueApproval();
+    const { transport, attempts } = downTransport();
+    const loop = createNotificationLoop(db, transport);
+
+    loop.start();
+    await vi.advanceTimersByTimeAsync(5 * HOUR_MS);
+
+    expect(outbox()[0]).toMatchObject({
+      status: NotificationStatus.Failed,
+      attempts: 10,
+      lastError: "connect ECONNREFUSED",
+      sentAt: null,
+    });
+    expect(errorLog).toHaveBeenCalledTimes(1);
+    expect(errorLog.mock.calls[0]).toContainEqual({
+      kind: NotificationKind.RefundApproved,
+      recipientId: base.user.id,
+      lastError: "connect ECONNREFUSED",
+    });
+
+    await vi.advanceTimersByTimeAsync(24 * HOUR_MS);
+    loop.stop();
+    expect(attempts).toHaveLength(10);
+  });
+
+  it("sends the row's UUID on every retry", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    queueApproval();
+    const { transport, attempts } = downTransport();
+    const loop = createNotificationLoop(db, transport);
+
+    loop.start();
+    await vi.advanceTimersByTimeAsync(5 * HOUR_MS);
+    loop.stop();
+
+    const [row] = outbox();
+    expect(new Set(attempts.map((attempt) => attempt.id))).toEqual(
+      new Set([row.id])
+    );
+  });
+
+  it("an action's nudge settles quietly while Knock is unreachable", async () => {
+    const { transport } = downTransport();
+    const loop = createNotificationLoop(db, transport);
+
+    queueApproval();
+    await expect(loop.nudge()).resolves.toBeUndefined();
+
+    expect(outbox()[0]).toMatchObject({
+      status: NotificationStatus.Pending,
+      attempts: 1,
+    });
+  });
+
+  it("a failing row does not hold up a newer one once Knock is back", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    queueApproval(1);
+    const transport = fakeTransport();
+    transport.failing = "Knock is down";
+    const loop = createNotificationLoop(db, transport);
+    loop.start();
+    await vi.advanceTimersByTimeAsync(0);
+
+    transport.failing = null;
+    queueApproval(2);
+    await loop.nudge();
+    loop.stop();
+
+    expect(transport.sent).toHaveLength(1);
+    expect(outbox().map((row) => row.status).sort()).toEqual([
+      NotificationStatus.Pending,
+      NotificationStatus.Sent,
+    ]);
+  });
 });
