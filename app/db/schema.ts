@@ -7,6 +7,7 @@ import {
   uniqueIndex,
   type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
+import type { NotificationCategory } from "~/lib/notification-kinds";
 
 export enum UserRole {
   Student = "student",
@@ -413,7 +414,7 @@ export const notificationOutbox = sqliteTable(
       .notNull()
       .references(() => users.id),
     // The Feed data, captured when the event happened.
-    category: text("category").notNull(),
+    category: text("category").notNull().$type<NotificationCategory>(),
     actorName: text("actor_name").notNull(),
     text: text("text").notNull(),
     excerpt: text("excerpt"),

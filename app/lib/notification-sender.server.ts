@@ -6,6 +6,7 @@ import {
   NotificationKind,
   NotificationStatus,
 } from "~/db/schema";
+import type { NotificationCategory } from "~/lib/notification-kinds";
 
 // ─── Sending Notifications ───
 // Delivers the outbox (docs/adr/0014). Only the transport knows which vendor
@@ -18,7 +19,7 @@ export type Person = { id: number; name: string };
 /** The Feed data every Notification carries, in the vendor's field names. */
 export type NotificationData = {
   kind: NotificationKind;
-  category: string;
+  category: NotificationCategory;
   actor_name: string;
   text: string;
   excerpt: string | null;
@@ -95,10 +96,7 @@ const LONGEST_RETRY_MS = 60 * 60 * 1000;
 
 /** 30 s after the first failure, doubling each time, capped at 1 h. */
 function retryDelayMs(failedAttempts: number): number {
-  return Math.min(
-    FIRST_RETRY_MS * 2 ** (failedAttempts - 1),
-    LONGEST_RETRY_MS
-  );
+  return Math.min(FIRST_RETRY_MS * 2 ** (failedAttempts - 1), LONGEST_RETRY_MS);
 }
 
 /**

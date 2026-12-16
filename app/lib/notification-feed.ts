@@ -4,7 +4,12 @@
 
 import type { FeedItem } from "@knocklabs/client";
 import { z } from "zod";
-import type { NotificationCategory } from "~/lib/notifications.server";
+import type { NotificationKind } from "~/db/schema";
+import {
+  FEED_CATEGORIES,
+  isNotificationKind,
+  type NotificationCategory,
+} from "~/lib/notification-kinds";
 
 /** Returned by the app layout's loader; see notification-feed.server.ts. */
 export type FeedConfig = {
@@ -45,7 +50,8 @@ export async function fetchFreshUserToken(
 /** One Notification as the drawer shows it. */
 export type FeedRow = {
   id: string;
-  kind: string;
+  /** Null for a kind this version of Cadence doesn't know. */
+  kind: NotificationKind | null;
   actorName: string;
   /** Follows the actor's name: "<actor> <text>". */
   text: string;
@@ -71,7 +77,7 @@ export function toFeedRow(item: FeedItem): FeedRow {
   const data: Record<string, unknown> = item.data ?? {};
   return {
     id: item.id,
-    kind: textOf(data, "kind") ?? "",
+    kind: isNotificationKind(data.kind) ? data.kind : null,
     actorName: textOf(data, "actor_name") ?? "",
     text: textOf(data, "text") ?? "",
     excerpt: textOf(data, "excerpt"),
@@ -81,20 +87,6 @@ export function toFeedRow(item: FeedItem): FeedRow {
     insertedAt: item.inserted_at,
   };
 }
-
-/**
- * The drawer's sections, in order. Each is one Knock workflow category
- * (see NOTIFICATION_CATEGORIES in notifications.server.ts).
- */
-export const FEED_CATEGORIES: readonly {
-  category: NotificationCategory;
-  label: string;
-}[] = [
-  { category: "refunds", label: "Refunds" },
-  { category: "enrollments", label: "Enrollments and seats" },
-  { category: "comments", label: "Comments" },
-  { category: "ratings", label: "Ratings" },
-];
 
 /** Each section shows this many Notifications, then "Show N more". */
 export const SECTION_PAGE_SIZE = 5;

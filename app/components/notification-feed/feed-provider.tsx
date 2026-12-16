@@ -12,7 +12,6 @@ import KnockClient, {
   type FeedItem,
 } from "@knocklabs/client";
 import {
-  FEED_CATEGORIES,
   feedCategoriesOf,
   fetchFreshUserToken,
   SECTION_PAGE_SIZE,
@@ -20,7 +19,10 @@ import {
   type FeedConfig,
   type FeedRow,
 } from "~/lib/notification-feed";
-import type { NotificationCategory } from "~/lib/notifications.server";
+import {
+  FEED_CATEGORIES,
+  type NotificationCategory,
+} from "~/lib/notification-kinds";
 
 // ─── Notification Feed provider ───
 // Owns one Knock browser client for the signed-in user and exposes their

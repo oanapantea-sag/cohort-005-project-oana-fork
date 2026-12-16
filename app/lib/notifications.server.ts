@@ -1,5 +1,6 @@
 import type { Db, Tx } from "~/db";
-import { notificationOutbox, NotificationKind } from "~/db/schema";
+import { notificationOutbox, type NotificationKind } from "~/db/schema";
+import { NOTIFICATION_CATEGORIES } from "~/lib/notification-kinds";
 
 // ─── Notifications ───
 // Queueing a Notification: an action writes it to the outbox in the same
@@ -7,27 +8,6 @@ import { notificationOutbox, NotificationKind } from "~/db/schema";
 // (notification-sender.server.ts) later delivers it. See docs/adr/0014.
 
 type Queryable = Db | Tx;
-
-export type NotificationCategory =
-  | "refunds"
-  | "enrollments"
-  | "comments"
-  | "ratings";
-
-/** Each kind's category. Mirrors the category on its Knock workflow. */
-export const NOTIFICATION_CATEGORIES: Record<
-  NotificationKind,
-  NotificationCategory
-> = {
-  [NotificationKind.RefundRequested]: "refunds",
-  [NotificationKind.RefundApproved]: "refunds",
-  [NotificationKind.RefundDeclined]: "refunds",
-  [NotificationKind.Enrollment]: "enrollments",
-  [NotificationKind.SeatClaimed]: "enrollments",
-  [NotificationKind.CommentReply]: "comments",
-  [NotificationKind.LessonComment]: "comments",
-  [NotificationKind.FirstRating]: "ratings",
-};
 
 /** One Notification for one recipient, with its Feed data. */
 export type NotificationToQueue = {

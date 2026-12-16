@@ -13,6 +13,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { NotificationKind } from "~/db/schema";
 import { cn } from "~/lib/utils";
 import {
   badgeLabel,
@@ -34,24 +35,30 @@ import {
 // opens the drawer; a burst collapses into one summary toast after 3.
 
 const KIND_ICONS: Record<
-  string,
+  NotificationKind,
   React.ComponentType<{ className?: string }>
 > = {
-  refund_requested: Receipt,
-  refund_approved: CheckCircle2,
-  refund_declined: XCircle,
-  enrollment: UserPlus,
-  seat_claimed: Ticket,
-  comment_reply: Reply,
-  lesson_comment: MessageSquare,
-  first_rating: Star,
+  [NotificationKind.RefundRequested]: Receipt,
+  [NotificationKind.RefundApproved]: CheckCircle2,
+  [NotificationKind.RefundDeclined]: XCircle,
+  [NotificationKind.Enrollment]: UserPlus,
+  [NotificationKind.SeatClaimed]: Ticket,
+  [NotificationKind.CommentReply]: Reply,
+  [NotificationKind.LessonComment]: MessageSquare,
+  [NotificationKind.FirstRating]: Star,
 };
 
 /** Sonner updates the toast with this id instead of stacking new ones. */
 const BURST_TOAST_ID = "notification-burst";
 
-function KindIcon({ kind, className }: { kind: string; className?: string }) {
-  const Icon = KIND_ICONS[kind] ?? MessageSquare;
+function KindIcon({
+  kind,
+  className,
+}: {
+  kind: NotificationKind | null;
+  className?: string;
+}) {
+  const Icon = kind ? KIND_ICONS[kind] : MessageSquare;
   return <Icon className={className} />;
 }
 

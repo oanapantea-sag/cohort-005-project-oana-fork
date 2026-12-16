@@ -78,6 +78,12 @@ describe("toFeedRow", () => {
       url: null,
     });
   });
+
+  it("reads a kind Cadence doesn't know as no kind", () => {
+    const row = toFeedRow(feedItem({ data: { kind: "something_new" } }));
+
+    expect(row.kind).toBeNull();
+  });
 });
 
 describe("badgeLabel", () => {
