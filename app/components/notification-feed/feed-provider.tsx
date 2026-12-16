@@ -266,7 +266,8 @@ export function NotificationFeedProvider({
   });
 
   const value: FeedState = {
-    ready: snapshot.main !== null && sections.length === FEED_CATEGORIES.length,
+    ready:
+      snapshot.main !== null && sections.length === FEED_CATEGORIES.length,
     unread: snapshot.main?.unread ?? 0,
     unseen: snapshot.main?.unseen ?? 0,
     sections,

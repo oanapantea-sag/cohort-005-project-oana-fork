@@ -87,7 +87,10 @@ const LONGEST_RETRY_MS = 60 * 60 * 1000;
 
 /** 30 s after the first failure, doubling each time, capped at 1 h. */
 function retryDelayMs(failedAttempts: number): number {
-  return Math.min(FIRST_RETRY_MS * 2 ** (failedAttempts - 1), LONGEST_RETRY_MS);
+  return Math.min(
+    FIRST_RETRY_MS * 2 ** (failedAttempts - 1),
+    LONGEST_RETRY_MS
+  );
 }
 
 /**

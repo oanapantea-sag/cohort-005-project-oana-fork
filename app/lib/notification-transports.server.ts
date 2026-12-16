@@ -33,9 +33,7 @@ export type KnockTrigger = {
  * updates them in Knock), and the row's id as the Idempotency-Key, so a
  * retried send never reaches the Feed twice.
  */
-export function toKnockTrigger(
-  notification: OutgoingNotification
-): KnockTrigger {
+export function toKnockTrigger(notification: OutgoingNotification): KnockTrigger {
   return {
     workflowKey: notification.kind,
     body: {
@@ -55,9 +53,7 @@ export function toKnockTrigger(
   };
 }
 
-export function knockNotificationTransport(
-  knock: Knock
-): NotificationTransport {
+export function knockNotificationTransport(knock: Knock): NotificationTransport {
   return {
     async send(notification) {
       const { workflowKey, body, options } = toKnockTrigger(notification);
