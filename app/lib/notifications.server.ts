@@ -1,5 +1,6 @@
+import { eq } from "drizzle-orm";
 import type { Db, Tx } from "~/db";
-import { notificationOutbox, type NotificationKind } from "~/db/schema";
+import { notificationOutbox, users, type NotificationKind } from "~/db/schema";
 import { NOTIFICATION_CATEGORIES } from "~/lib/notification-kinds";
 
 // ─── Notifications ───
@@ -8,6 +9,23 @@ import { NOTIFICATION_CATEGORIES } from "~/lib/notification-kinds";
 // (notification-sender.server.ts) later delivers it. See docs/adr/0014.
 
 type Queryable = Db | Tx;
+
+/**
+ * A person's display name for a Notification, or the fallback (e.g. "A
+ * Student") if they can't be found.
+ */
+export function nameOf(
+  db: Queryable,
+  userId: number,
+  fallback = "Someone"
+): string {
+  const user = db
+    .select({ name: users.name })
+    .from(users)
+    .where(eq(users.id, userId))
+    .get();
+  return user?.name ?? fallback;
+}
 
 /** One Notification for one recipient, with its Feed data. */
 export type NotificationToQueue = {

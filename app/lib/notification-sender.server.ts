@@ -2,11 +2,11 @@ import { and, asc, eq, lte } from "drizzle-orm";
 import type { Db } from "~/db";
 import {
   notificationOutbox,
-  users,
   NotificationKind,
   NotificationStatus,
 } from "~/db/schema";
 import type { NotificationCategory } from "~/lib/notification-kinds";
+import { nameOf } from "~/lib/notifications.server";
 
 // ─── Sending Notifications ───
 // Delivers the outbox (docs/adr/0014). Only the transport knows which vendor
@@ -43,15 +43,6 @@ export interface NotificationTransport {
 }
 
 // ─── One pass over the outbox ───
-
-function nameOf(db: Db, userId: number): string {
-  const user = db
-    .select({ name: users.name })
-    .from(users)
-    .where(eq(users.id, userId))
-    .get();
-  return user?.name ?? "Someone";
-}
 
 export function toOutgoingNotification(
   db: Db,

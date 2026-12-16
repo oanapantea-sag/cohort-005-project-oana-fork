@@ -6,10 +6,9 @@ import {
   lessons,
   modules,
   NotificationKind,
-  users,
 } from "~/db/schema";
 import { MAX_COMMENT_LENGTH, MIN_COMMENT_LENGTH } from "~/lib/comments";
-import { queueNotifications } from "~/lib/notifications.server";
+import { nameOf, queueNotifications } from "~/lib/notifications.server";
 
 // ─── Comments ───
 // Posting a Discussion Question or a Discussion Reply under a lesson. Both the
@@ -113,15 +112,9 @@ export function createComment(
       .returning()
       .get();
 
-    const author = tx
-      .select({ name: users.name })
-      .from(users)
-      .where(eq(users.id, userId))
-      .get();
-
     const feedData = {
       actorId: userId,
-      actorName: author?.name ?? "Someone",
+      actorName: nameOf(tx, userId),
       excerpt: excerptOf(trimmed),
       courseTitle: course.title,
       url: `/courses/${course.slug}/lessons/${lessonId}`,

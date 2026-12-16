@@ -17,7 +17,7 @@ import {
   RefundStatus,
   UserRole,
 } from "~/db/schema";
-import { queueNotifications } from "~/lib/notifications.server";
+import { nameOf, queueNotifications } from "~/lib/notifications.server";
 import { formatPrice } from "~/lib/utils";
 import {
   REFUND_COMPLETION_LIMIT,
@@ -778,11 +778,6 @@ function notifyBuyerOfDecision(
   note: string | null,
   now: Date
 ) {
-  const platformAdmin = tx
-    .select({ name: users.name })
-    .from(users)
-    .where(eq(users.id, platformAdminId))
-    .get();
   const course = tx
     .select({ title: courses.title })
     .from(courses)
@@ -812,7 +807,7 @@ function notifyBuyerOfDecision(
         eventKey: `refund_decided:${refundRequestId}`,
         recipientId: purchase.userId,
         actorId: platformAdminId,
-        actorName: platformAdmin?.name ?? "A Platform Admin",
+        actorName: nameOf(tx, platformAdminId, "A Platform Admin"),
         text,
         excerpt: note,
         courseTitle: course?.title ?? "your course",

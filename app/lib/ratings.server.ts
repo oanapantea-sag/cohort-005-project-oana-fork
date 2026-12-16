@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { Db } from "~/db";
-import { courseRatings, courses, NotificationKind, users } from "~/db/schema";
-import { queueNotifications } from "~/lib/notifications.server";
+import { courseRatings, courses, NotificationKind } from "~/db/schema";
+import { nameOf, queueNotifications } from "~/lib/notifications.server";
 import { MAX_RATING, MIN_RATING } from "~/lib/ratings";
 
 // ─── Ratings ───
@@ -79,12 +79,6 @@ export function rateCourse(
       .get();
 
     if (isFirstRating) {
-      const student = tx
-        .select({ name: users.name })
-        .from(users)
-        .where(eq(users.id, userId))
-        .get();
-
       queueNotifications(
         tx,
         [
@@ -93,7 +87,7 @@ export function rateCourse(
             eventKey: `first_rating:${courseId}`,
             recipientId: course.instructorId,
             actorId: userId,
-            actorName: student?.name ?? "A Student",
+            actorName: nameOf(tx, userId, "A Student"),
             text: `gave your course its first rating: ${rating} ${rating === 1 ? "star" : "stars"}`,
             courseTitle: course.title,
             url: `/instructor/${courseId}`,

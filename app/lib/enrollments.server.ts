@@ -6,9 +6,8 @@ import {
   enrollments,
   NotificationKind,
   purchases,
-  users,
 } from "~/db/schema";
-import { queueNotifications } from "~/lib/notifications.server";
+import { nameOf, queueNotifications } from "~/lib/notifications.server";
 import { getSeatAvailability } from "~/lib/refunds.server";
 
 // ─── Enrollments ───
@@ -31,15 +30,6 @@ function findEnrollment(tx: Tx, userId: number, courseId: number) {
       and(eq(enrollments.userId, userId), eq(enrollments.courseId, courseId))
     )
     .get();
-}
-
-function nameOf(tx: Tx, userId: number): string {
-  const user = tx
-    .select({ name: users.name })
-    .from(users)
-    .where(eq(users.id, userId))
-    .get();
-  return user?.name ?? "A Student";
 }
 
 /** Tells the course's Instructor about a new Enrollment. */
@@ -112,7 +102,12 @@ export function enrollThroughIndividualPurchase(
       .returning()
       .get();
 
-    queueEnrollmentNotification(tx, enrollment, nameOf(tx, userId), now);
+    queueEnrollmentNotification(
+      tx,
+      enrollment,
+      nameOf(tx, userId, "A Student"),
+      now
+    );
 
     return { purchase, enrollment };
   });
@@ -185,7 +180,7 @@ export function claimSeat(
       .returning()
       .get();
 
-    const studentName = nameOf(tx, userId);
+    const studentName = nameOf(tx, userId, "A Student");
     queueEnrollmentNotification(tx, enrollment, studentName, now);
     if (purchase) {
       queueSeatClaimedNotification(
