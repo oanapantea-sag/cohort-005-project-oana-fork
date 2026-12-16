@@ -34,7 +34,6 @@ import {
 // Every function takes the database first, so tests can hand in an in-memory
 // one. Uses positional parameters (project convention).
 
-export type { Db };
 type Queryable = Db | Tx;
 
 type Purchase = typeof purchases.$inferSelect;
