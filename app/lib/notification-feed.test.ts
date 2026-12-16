@@ -168,13 +168,13 @@ describe("toastBurst", () => {
     burst.next();
 
     expect(burst.next()).toEqual({ kind: "summary", more: 1 });
-    vi.advanceTimersByTime(4000);
+    vi.advanceTimersByTime(2000);
     expect(burst.next()).toEqual({ kind: "summary", more: 2 });
-    vi.advanceTimersByTime(4000);
+    vi.advanceTimersByTime(2999);
     expect(burst.next()).toEqual({ kind: "summary", more: 3 });
   });
 
-  it("starts a new burst once 5 s pass without a new Notification", () => {
+  it("starts a new burst 5 s after the first Notification of the last one", () => {
     const burst = toastBurst();
     burst.next();
     burst.next();
@@ -189,15 +189,14 @@ describe("toastBurst", () => {
     expect(burst.next()).toEqual({ kind: "summary", more: 1 });
   });
 
-  it("keeps the burst going while Notifications arrive less than 5 s apart", () => {
+  it("toasts a steady trickle one by one, even with each less than 5 s apart", () => {
     const burst = toastBurst();
-    burst.next();
-    vi.advanceTimersByTime(4999);
-    burst.next();
-    vi.advanceTimersByTime(4999);
-    burst.next();
-    vi.advanceTimersByTime(4999);
+    const toasts = [];
+    for (let i = 0; i < 8; i++) {
+      toasts.push(burst.next());
+      vi.advanceTimersByTime(4000);
+    }
 
-    expect(burst.next()).toEqual({ kind: "summary", more: 1 });
+    expect(toasts).toEqual(Array(8).fill({ kind: "single" }));
   });
 });

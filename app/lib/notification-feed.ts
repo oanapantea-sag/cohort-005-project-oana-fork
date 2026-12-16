@@ -119,16 +119,19 @@ const BURST_WINDOW_MS = 5_000;
 /**
  * Keeps a burst of live Notifications from flooding the screen: the first 3
  * get a toast each, the rest collapse into one summary toast counting them.
- * A burst ends once 5 s pass without a new Notification.
+ * A burst lasts a fixed 5 s from its first Notification; the next one after
+ * that starts a new burst.
  */
 export function toastBurst() {
   let count = 0;
-  let lastAt = -Infinity;
+  let startedAt = -Infinity;
   return {
     next(): BurstToast {
       const now = Date.now();
-      if (now - lastAt >= BURST_WINDOW_MS) count = 0;
-      lastAt = now;
+      if (now - startedAt >= BURST_WINDOW_MS) {
+        count = 0;
+        startedAt = now;
+      }
       count += 1;
       return count <= BURST_LIMIT
         ? { kind: "single" }
