@@ -39,6 +39,7 @@ import { resolveCountry } from "~/lib/country.server";
 import { calculatePppPrice, getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
 import { parseFormData, parseParams } from "~/lib/validation";
 import { enrollThroughIndividualPurchase } from "~/lib/enrollments.server";
+import { nudgeNotificationLoop } from "~/lib/notification-loop.server";
 
 function getCourseBySlug(slug: string) {
   return db.select().from(courses).where(eq(courses.slug, slug)).get();
@@ -338,8 +339,10 @@ export async function action({ params, request }: Route.ActionArgs) {
       currentUserId,
       course.id,
       pppPrice,
-      country
+      country,
+      new Date()
     );
+    nudgeNotificationLoop();
     throw redirect(`/courses/${slug}/welcome`);
   }
 

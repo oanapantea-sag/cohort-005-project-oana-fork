@@ -52,6 +52,7 @@ import {
 import { parseFormData } from "~/lib/validation";
 import { MAX_RATING, MIN_RATING } from "~/lib/ratings";
 import { rateCourse } from "~/lib/ratings.server";
+import { nudgeNotificationLoop } from "~/lib/notification-loop.server";
 import { StarRating, StarRatingInput } from "~/components/star-rating";
 
 function getCourseBySlug(slug: string) {
@@ -441,7 +442,8 @@ export async function action({ params, request }: Route.ActionArgs) {
     return { ok: false as const, error: "Please choose a rating from 1 to 5." };
   }
 
-  rateCourse(db, currentUserId, course.id, parsed.data.rating);
+  rateCourse(db, currentUserId, course.id, parsed.data.rating, new Date());
+  nudgeNotificationLoop();
 
   return { ok: true as const, error: null };
 }
