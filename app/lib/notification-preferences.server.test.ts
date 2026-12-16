@@ -1,6 +1,13 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { createTestDb, seedBaseData } from "~/test/setup";
-import { eq } from "drizzle-orm";
+import {
+  createCourse,
+  createPurchase,
+  createTeamLicence,
+  createTestDb,
+  createUser,
+  seedBaseData,
+  type TestDb,
+} from "~/test/setup";
 import * as schema from "~/db/schema";
 import {
   getFeedPreferences,
@@ -13,8 +20,6 @@ import {
   fakeNotifications,
   type FakeNotifications,
 } from "./notifications.fake.server";
-
-type TestDb = ReturnType<typeof createTestDb>;
 
 let db: TestDb;
 let base: ReturnType<typeof seedBaseData>;
@@ -188,32 +193,16 @@ describe("changing a feed preference", () => {
 
 describe("which switches a person sees", () => {
   function buyIndividually(userId: number) {
-    return db
-      .insert(schema.purchases)
-      .values({ userId, courseId: base.course.id, amountPaid: 4900 })
-      .returning()
-      .get();
+    return createPurchase(db, { userId, courseId: base.course.id, amountPaid: 4900 });
   }
 
   function buyTeamLicence(userId: number) {
-    const purchase = buyIndividually(userId);
-    const team = db.insert(schema.teams).values({}).returning().get();
-    db.insert(schema.coupons)
-      .values({
-        teamId: team.id,
-        courseId: base.course.id,
-        code: `SEAT-${purchase.id}`,
-        purchaseId: purchase.id,
-      })
-      .run();
-  }
-
-  function addUser(name: string, role: schema.UserRole) {
-    return db
-      .insert(schema.users)
-      .values({ name, email: `${name}@example.com`, role })
-      .returning()
-      .get();
+    createTeamLicence(db, {
+      userId,
+      courseId: base.course.id,
+      amountPaid: 4900,
+      seats: 1,
+    });
   }
 
   it("shows a Student with nothing only Discussion Replies", () => {
@@ -250,7 +239,7 @@ describe("which switches a person sees", () => {
   });
 
   it("hides Enrollments and Discussion Questions from an Instructor who owns no course", () => {
-    const instructor = addUser("Ines", schema.UserRole.Instructor);
+    const instructor = createUser(db, "Ines", schema.UserRole.Instructor);
 
     expect(visibleNotificationCategories(db, instructor.id)).toEqual([
       "discussionReplies",
@@ -258,11 +247,12 @@ describe("which switches a person sees", () => {
   });
 
   it("treats a Platform Admin who owns a course as an Instructor too", () => {
-    const admin = addUser("Alex", schema.UserRole.Admin);
-    db.update(schema.courses)
-      .set({ instructorId: admin.id })
-      .where(eq(schema.courses.id, base.course.id))
-      .run();
+    const admin = createUser(db, "Alex", schema.UserRole.Admin);
+    createCourse(db, {
+      instructorId: admin.id,
+      categoryId: base.category.id,
+      slug: "admin-course",
+    });
 
     expect(visibleNotificationCategories(db, admin.id)).toEqual([
       "enrollments",
@@ -273,7 +263,7 @@ describe("which switches a person sees", () => {
   });
 
   it("adds Open Refund Requests for a Platform Admin", () => {
-    const admin = addUser("Alex", schema.UserRole.Admin);
+    const admin = createUser(db, "Alex", schema.UserRole.Admin);
 
     expect(visibleNotificationCategories(db, admin.id)).toEqual([
       "openRefundRequests",

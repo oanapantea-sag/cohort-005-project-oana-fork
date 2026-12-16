@@ -1,5 +1,4 @@
-import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
-import * as schema from "~/db/schema";
+import type { Db } from "~/db";
 import { eq } from "drizzle-orm";
 import { comments, courses, lessons, modules } from "~/db/schema";
 import { MAX_COMMENT_LENGTH, MIN_COMMENT_LENGTH } from "~/lib/comments";
@@ -17,8 +16,6 @@ import {
 // Every function takes the database first, so tests can hand in an in-memory
 // one, and the Notifications port last, so tests can hand in a fake. Uses
 // positional parameters (project convention).
-
-export type Db = BetterSQLite3Database<typeof schema>;
 
 type Comment = typeof comments.$inferSelect;
 
