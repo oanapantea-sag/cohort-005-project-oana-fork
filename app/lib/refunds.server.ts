@@ -793,9 +793,12 @@ function notifyBuyerOfDecision(
   const what = isTeamLicence
     ? "your Refund Request for a Team Licence"
     : "your Refund Request";
+  const ended = isTeamLicence
+    ? "Its Unclaimed Seats have ended"
+    : "Your Enrollment has ended";
   const text =
     decision === RefundStatus.Approved
-      ? `approved ${what}. ${formatPrice(purchase.amountPaid)} is on its way back to you`
+      ? `approved ${what}. ${ended} and a full Refund of ${formatPrice(purchase.amountPaid)} is on its way`
       : `declined ${what}`;
 
   queueNotifications(

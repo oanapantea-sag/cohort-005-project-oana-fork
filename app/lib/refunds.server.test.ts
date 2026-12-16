@@ -412,7 +412,7 @@ describe("approving a Refund Request", () => {
     });
   });
 
-  it("notifies the buyer that the refund is on its way", () => {
+  it("tells the buyer their Enrollment has ended and a full Refund is on its way", () => {
     const purchase = buyForSelf(base.user.id);
     const id = raise(purchase.id, base.user.id);
 
@@ -427,14 +427,14 @@ describe("approving a Refund Request", () => {
       actorId: platformAdmin.id,
       category: "refunds",
       actorName: "Pat Admin",
-      text: "approved your Refund Request. $79.00 is on its way back to you",
+      text: "approved your Refund Request. Your Enrollment has ended and a full Refund of $79.00 is on its way",
       excerpt: null,
       courseTitle: "Test Course",
       url: "/settings",
     });
   });
 
-  it("sends a Team Admin to the team page", () => {
+  it("tells a Team Admin their Unclaimed Seats have ended and sends them to the team page", () => {
     const priya = addLearner("Priya");
     const { purchase } = buySeats(priya.id, 2);
     const id = raise(purchase.id, priya.id);
@@ -445,7 +445,7 @@ describe("approving a Refund Request", () => {
       outbox().find((row) => row.kind === NotificationKind.RefundApproved)
     ).toMatchObject({
       recipientId: priya.id,
-      text: "approved your Refund Request for a Team Licence. $158.00 is on its way back to you",
+      text: "approved your Refund Request for a Team Licence. Its Unclaimed Seats have ended and a full Refund of $158.00 is on its way",
       excerpt: "Sorry it didn't work out.",
       url: "/team",
     });
