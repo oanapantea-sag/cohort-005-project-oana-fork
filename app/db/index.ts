@@ -1,11 +1,17 @@
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
+import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "./schema";
 
 // The connection is opened lazily, on first use. Opening it at module scope
 // made this module side-effectful, which meant Rollup could not drop it from
 // the client bundle when a route imported a service purely for its loader —
 // dragging better-sqlite3 into the browser. Keep this file side-effect free.
+/** A database to hand to domain functions — the app's own, or a test's. */
+export type Db = BetterSQLite3Database<typeof schema>;
+/** An open transaction on a Db. */
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
 let connection: Database.Database | undefined;
 
 export function getSqlite() {
