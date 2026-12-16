@@ -125,7 +125,7 @@ describe("sending pending Notifications", () => {
     });
   });
 
-  it("keeps a failed row pending with its error, and retries it with the same id", async () => {
+  it("keeps a failed row pending with its error, and retries it 30 s later", async () => {
     queueApproval();
     const transport = fakeTransport();
     transport.failing = "Knock is down";
@@ -140,7 +140,18 @@ describe("sending pending Notifications", () => {
     });
 
     transport.failing = null;
-    await sendPendingNotifications(db, transport, LATER);
+    await sendPendingNotifications(
+      db,
+      transport,
+      new Date(LATER.getTime() + 29_999)
+    );
+    expect(transport.sent).toHaveLength(0);
+
+    await sendPendingNotifications(
+      db,
+      transport,
+      new Date(LATER.getTime() + 30_000)
+    );
 
     const [row] = outbox();
     expect(transport.sent.map((sent) => sent.id)).toEqual([row.id]);
@@ -242,5 +253,58 @@ describe("the sending loop", () => {
 
     expect(mostInFlight).toBe(1);
     expect(sent).toHaveLength(2);
+  });
+});
+
+describe("sending while Knock is down", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(LATER);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** Fails every send, noting when each attempt was made and with which id. */
+  function downTransport() {
+    const attempts: { secondsIn: number; id: string }[] = [];
+    const transport: NotificationTransport = {
+      async send(notification) {
+        attempts.push({
+          secondsIn: (Date.now() - LATER.getTime()) / 1000,
+          id: notification.id,
+        });
+        throw new Error("connect ECONNREFUSED");
+      },
+    };
+    return { transport, attempts };
+  }
+
+  const HOUR_MS = 60 * 60 * 1000;
+
+  it("retries a failed row after 30 s, 1 min, 2 min, 4 min and so on, capped at 1 h", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    queueApproval();
+    const { transport, attempts } = downTransport();
+    const loop = createNotificationLoop(db, transport);
+
+    loop.start();
+    await vi.advanceTimersByTimeAsync(5 * HOUR_MS);
+    loop.stop();
+
+    const minute = 60;
+    expect(attempts.map((attempt) => attempt.secondsIn)).toEqual([
+      0,
+      30,
+      30 + 1 * minute,
+      30 + 3 * minute,
+      30 + 7 * minute,
+      30 + 15 * minute,
+      30 + 31 * minute,
+      30 + 63 * minute,
+      30 + 123 * minute,
+      30 + 183 * minute,
+    ]);
   });
 });
