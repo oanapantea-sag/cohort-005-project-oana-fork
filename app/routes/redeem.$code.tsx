@@ -7,6 +7,7 @@ import { getCurrentUserId } from "~/lib/session";
 import { resolveCountry } from "~/lib/country.server";
 import { parseParams, parseFormData } from "~/lib/validation";
 import { getSeatAvailability } from "~/lib/refunds.server";
+import { nudgeNotificationLoop } from "~/lib/notification-loop.server";
 import {
   claimSeat,
   SEAT_ON_HOLD,
@@ -137,6 +138,7 @@ export async function action({ params, request }: Route.ActionArgs) {
   if (!result.ok) {
     return data({ error: result.error }, { status: 400 });
   }
+  nudgeNotificationLoop();
 
   const course = getCourseById(result.enrollment.courseId);
   if (!course) {

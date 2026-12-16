@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
-import { RefundStatus, UserRole } from "~/db/schema";
+import { NotificationKind, RefundStatus, UserRole } from "~/db/schema";
 import {
   claimSeat,
   enrollThroughIndividualPurchase,
@@ -20,6 +20,10 @@ beforeEach(() => {
   base = seedBaseData(db);
 });
 
+function outbox() {
+  return db.select().from(schema.notificationOutbox).all();
+}
+
 function purchasesOf(userId: number) {
   return db
     .select()
@@ -35,7 +39,8 @@ describe("enrollThroughIndividualPurchase", () => {
       base.user.id,
       base.course.id,
       4900,
-      "RO"
+      "RO",
+      NOW
     );
 
     expect(result.purchase).toMatchObject({
@@ -50,13 +55,52 @@ describe("enrollThroughIndividualPurchase", () => {
     });
   });
 
+  it("tells the course's Instructor about the new Enrollment", () => {
+    const { enrollment } = enrollThroughIndividualPurchase(
+      db,
+      base.user.id,
+      base.course.id,
+      4900,
+      "RO",
+      NOW
+    );
+
+    expect(outbox()).toEqual([
+      expect.objectContaining({
+        kind: NotificationKind.Enrollment,
+        eventKey: `enrollment:${enrollment.id}`,
+        recipientId: base.instructor.id,
+        actorId: base.user.id,
+        category: "enrollments",
+        actorName: "Test User",
+        text: "enrolled in your course",
+        courseTitle: "Test Course",
+        url: `/instructor/${base.course.id}/students`,
+      }),
+    ]);
+  });
+
+  it("does not tell an Instructor about enrolling in their own course", () => {
+    enrollThroughIndividualPurchase(
+      db,
+      base.instructor.id,
+      base.course.id,
+      4900,
+      null,
+      NOW
+    );
+
+    expect(outbox()).toEqual([]);
+  });
+
   it("refuses a buyer who is already enrolled, recording no Purchase", () => {
     enrollThroughIndividualPurchase(
       db,
       base.user.id,
       base.course.id,
       4900,
-      null
+      null,
+      NOW
     );
 
     expect(() =>
@@ -65,7 +109,8 @@ describe("enrollThroughIndividualPurchase", () => {
         base.user.id,
         base.course.id,
         4900,
-        null
+        null,
+        NOW
       )
     ).toThrow("User is already enrolled in this course");
     expect(purchasesOf(base.user.id)).toHaveLength(1);
@@ -73,7 +118,7 @@ describe("enrollThroughIndividualPurchase", () => {
 
   it("refuses a course that does not exist, recording no Purchase", () => {
     expect(() =>
-      enrollThroughIndividualPurchase(db, base.user.id, 9999, 4900, null)
+      enrollThroughIndividualPurchase(db, base.user.id, 9999, 4900, null, NOW)
     ).toThrow("Course not found");
     expect(purchasesOf(base.user.id)).toHaveLength(0);
   });
@@ -150,6 +195,56 @@ describe("claimSeat", () => {
       redeemedByUserId: base.user.id,
       redeemedAt: NOW.toISOString(),
     });
+  });
+
+  it("tells the course's Instructor about the new Enrollment", () => {
+    const result = claimSeat(db, "SEAT-A", base.user.id, "RO", NOW);
+    if (!result.ok) throw new Error(result.error);
+
+    expect(
+      outbox().find((row) => row.kind === NotificationKind.Enrollment)
+    ).toMatchObject({
+      eventKey: `enrollment:${result.enrollment.id}`,
+      recipientId: base.instructor.id,
+      actorId: base.user.id,
+      actorName: "Test User",
+      text: "enrolled in your course",
+      courseTitle: "Test Course",
+    });
+  });
+
+  it("tells the Team Admin a Seat was claimed and how many are left", () => {
+    claimSeat(db, "SEAT-A", base.user.id, "RO", NOW);
+
+    expect(
+      outbox().find((row) => row.kind === NotificationKind.SeatClaimed)
+    ).toMatchObject({
+      eventKey: `seat_claimed:${seat("SEAT-A").id}`,
+      recipientId: teamAdmin.id,
+      actorId: base.user.id,
+      category: "enrollments",
+      actorName: "Test User",
+      text: "claimed a Seat. 1 Unclaimed Seat left",
+      courseTitle: "Test Course",
+      url: "/team",
+    });
+  });
+
+  it("tells the Team Admin when the last Seat is claimed", () => {
+    claimSeat(db, "SEAT-A", base.user.id, "RO", NOW);
+    claimSeat(db, "SEAT-B", base.instructor.id, "RO", NOW);
+
+    expect(
+      outbox().find(
+        (row) => row.eventKey === `seat_claimed:${seat("SEAT-B").id}`
+      )
+    ).toMatchObject({ text: "claimed a Seat. 0 Unclaimed Seats left" });
+  });
+
+  it("notifies nobody when the claim is refused", () => {
+    claimSeat(db, "SEAT-A", base.user.id, "DE", NOW);
+
+    expect(outbox()).toEqual([]);
   });
 
   it("refuses a code that does not exist", () => {

@@ -1,6 +1,14 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { Db, Tx } from "~/db";
-import { coupons, courses, enrollments, purchases } from "~/db/schema";
+import {
+  coupons,
+  courses,
+  enrollments,
+  NotificationKind,
+  purchases,
+  users,
+} from "~/db/schema";
+import { queueNotifications } from "~/lib/notifications.server";
 import { getSeatAvailability } from "~/lib/refunds.server";
 
 // ─── Enrollments ───
@@ -13,6 +21,7 @@ import { getSeatAvailability } from "~/lib/refunds.server";
 
 type Purchase = typeof purchases.$inferSelect;
 type Enrollment = typeof enrollments.$inferSelect;
+type Seat = typeof coupons.$inferSelect;
 
 function findEnrollment(tx: Tx, userId: number, courseId: number) {
   return tx
@@ -24,6 +33,47 @@ function findEnrollment(tx: Tx, userId: number, courseId: number) {
     .get();
 }
 
+function nameOf(tx: Tx, userId: number): string {
+  const user = tx
+    .select({ name: users.name })
+    .from(users)
+    .where(eq(users.id, userId))
+    .get();
+  return user?.name ?? "A Student";
+}
+
+/** Tells the course's Instructor about a new Enrollment. */
+function queueEnrollmentNotification(
+  tx: Tx,
+  enrollment: Enrollment,
+  studentName: string,
+  now: Date
+): void {
+  const course = tx
+    .select({ title: courses.title, instructorId: courses.instructorId })
+    .from(courses)
+    .where(eq(courses.id, enrollment.courseId))
+    .get();
+  if (!course) return;
+
+  queueNotifications(
+    tx,
+    [
+      {
+        kind: NotificationKind.Enrollment,
+        eventKey: `enrollment:${enrollment.id}`,
+        recipientId: course.instructorId,
+        actorId: enrollment.userId,
+        actorName: studentName,
+        text: "enrolled in your course",
+        courseTitle: course.title,
+        url: `/instructor/${enrollment.courseId}/students`,
+      },
+    ],
+    now
+  );
+}
+
 /**
  * Records an Individual Purchase and gives the buyer their Enrollment — both
  * or neither. Throws if the buyer is already enrolled or the course is gone.
@@ -33,7 +83,8 @@ export function enrollThroughIndividualPurchase(
   userId: number,
   courseId: number,
   amountPaid: number,
-  country: string | null
+  country: string | null,
+  now: Date
 ): { purchase: Purchase; enrollment: Enrollment } {
   return db.transaction((tx) => {
     if (findEnrollment(tx, userId, courseId)) {
@@ -60,6 +111,8 @@ export function enrollThroughIndividualPurchase(
       .values({ userId, courseId })
       .returning()
       .get();
+
+    queueEnrollmentNotification(tx, enrollment, nameOf(tx, userId), now);
 
     return { purchase, enrollment };
   });
@@ -132,6 +185,61 @@ export function claimSeat(
       .returning()
       .get();
 
+    const studentName = nameOf(tx, userId);
+    queueEnrollmentNotification(tx, enrollment, studentName, now);
+    if (purchase) {
+      queueSeatClaimedNotification(
+        tx,
+        seat,
+        purchase,
+        { id: userId, name: studentName },
+        now
+      );
+    }
+
     return { ok: true, enrollment };
   });
+}
+
+/** Tells the Team Admin a Seat was claimed, and how many are left. */
+function queueSeatClaimedNotification(
+  tx: Tx,
+  seat: Seat,
+  teamLicence: Purchase,
+  student: { id: number; name: string },
+  now: Date
+): void {
+  const course = tx
+    .select({ title: courses.title })
+    .from(courses)
+    .where(eq(courses.id, seat.courseId))
+    .get();
+
+  const unclaimed = tx
+    .select({ id: coupons.id })
+    .from(coupons)
+    .where(
+      and(
+        eq(coupons.purchaseId, teamLicence.id),
+        isNull(coupons.redeemedByUserId)
+      )
+    )
+    .all().length;
+
+  queueNotifications(
+    tx,
+    [
+      {
+        kind: NotificationKind.SeatClaimed,
+        eventKey: `seat_claimed:${seat.id}`,
+        recipientId: teamLicence.userId,
+        actorId: student.id,
+        actorName: student.name,
+        text: `claimed a Seat. ${unclaimed} Unclaimed ${unclaimed === 1 ? "Seat" : "Seats"} left`,
+        courseTitle: course?.title ?? "your course",
+        url: "/team",
+      },
+    ],
+    now
+  );
 }
