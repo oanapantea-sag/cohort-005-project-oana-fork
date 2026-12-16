@@ -6,6 +6,7 @@ import type { Route } from "./+types/instructor.questions";
 import { requireInstructorOrAdmin, requireStaff } from "~/lib/access.server";
 import { renderComment } from "~/lib/comment-markdown.server";
 import { createComment } from "~/lib/comments.server";
+import { nudgeNotificationLoop } from "~/lib/notification-loop.server";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -181,6 +182,8 @@ export async function action({ request }: Route.ActionArgs) {
     }
     throw error;
   }
+
+  nudgeNotificationLoop();
 
   return { ok: true };
 }
