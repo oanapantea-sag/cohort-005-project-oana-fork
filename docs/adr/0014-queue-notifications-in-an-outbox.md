@@ -9,7 +9,7 @@ Knock is the only home for Notifications and their seen, read and archived state
 
 ## Consequences
 
-- **Rows are in Cadence's own shape, not Knock's:** the Notification's kind, recipient and actor as Cadence user ids, the Feed data captured when the event happened, and an idempotency key derived from the event (e.g. `refund_raised:<refundId>:<adminId>`). Only the sender knows about Knock, so switching to the fallback vendor (Courier, ADR 0013) changes the sender and nothing else.
+- **Rows are in Cadence's own shape, not Knock's:** the Notification's kind, recipient and actor as Cadence user ids, the Feed data captured when the event happened, a unique event key derived from the event (e.g. `refund_raised:<refundId>:<adminId>`) so an event can't be queued twice, and a random UUID for the row, sent to Knock as the idempotency key on every attempt so retries don't deliver twice. Only the sender knows about Knock, so switching to the fallback vendor (Courier, ADR 0013) changes the sender and nothing else.
 - **One row per recipient,** so "every Platform Admin" fans out into one row per admin, listed when the event happens.
 - **Sent rows are kept,** with when they were sent, the number of attempts and the last error. That gives a local record of what Cadence sent. There is no pruning in v1.
 - **This is Cadence's first background work.** It runs inside the single server process (ADR 0006), so it stops when the server stops. Pending rows simply wait for the next start.
