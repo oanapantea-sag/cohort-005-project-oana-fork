@@ -1,6 +1,5 @@
-import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { and, desc, eq } from "drizzle-orm";
-import * as schema from "~/db/schema";
+import type { Db } from "~/db";
 import { bookmarks, courses, lessons, modules } from "~/db/schema";
 
 // ─── Bookmarks ───
@@ -9,8 +8,6 @@ import { bookmarks, courses, lessons, modules } from "~/db/schema";
 //
 // Every function takes the database first, so tests can hand in an in-memory
 // one.
-
-export type Db = BetterSQLite3Database<typeof schema>;
 
 export function isBookmarked(db: Db, userId: number, lessonId: number) {
   return !!db

@@ -1,5 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { createTestDb, seedBaseData } from "~/test/setup";
+import {
+  createLesson,
+  createModule,
+  createTestDb,
+  createUser,
+  seedBaseData,
+  type TestDb,
+} from "~/test/setup";
 import * as schema from "~/db/schema";
 import { createComment, deleteComment, editComment } from "./comments.server";
 import {
@@ -8,8 +15,6 @@ import {
   type SentNotification,
 } from "./notifications.fake.server";
 import type { NotificationKind } from "./notification-feed";
-
-type TestDb = ReturnType<typeof createTestDb>;
 
 const NOW = new Date(2026, 9, 6, 12, 0, 0);
 
@@ -24,18 +29,8 @@ beforeEach(() => {
   db = createTestDb();
   base = seedBaseData(db);
 
-  const module = db
-    .insert(schema.modules)
-    .values({ courseId: base.course.id, title: "Basics", position: 1 })
-    .returning()
-    .get();
-  moduleId = module.id;
-
-  lessonId = db
-    .insert(schema.lessons)
-    .values({ moduleId: module.id, title: "Lesson 1", position: 1 })
-    .returning()
-    .get().id;
+  moduleId = createModule(db, base.course.id).id;
+  lessonId = createLesson(db, moduleId, 1).id;
 });
 
 describe("creating a comment", () => {
@@ -158,11 +153,7 @@ describe("creating a comment", () => {
   });
 
   it("refuses a reply to a comment on a different lesson", async () => {
-    const otherLessonId = db
-      .insert(schema.lessons)
-      .values({ moduleId: moduleId, title: "Lesson 2", position: 2 })
-      .returning()
-      .get().id;
+    const otherLessonId = createLesson(db, moduleId, 2).id;
     const question = await post(null, otherLessonId);
 
     expect(
@@ -315,15 +306,7 @@ describe("the Discussion Question Notification", () => {
   });
 
   it("tells the Instructor when a Platform Admin asks", async () => {
-    const admin = db
-      .insert(schema.users)
-      .values({
-        name: "Ada Admin",
-        email: "ada@example.com",
-        role: schema.UserRole.Admin,
-      })
-      .returning()
-      .get();
+    const admin = createUser(db, "Ada Admin", schema.UserRole.Admin);
 
     await postAs(admin.id, null, "Is this lesson up to date?");
 
@@ -391,15 +374,7 @@ describe("deleting a comment", () => {
 
   it("refuses anyone else who is not staff", async () => {
     const question = await post(null);
-    const otherStudent = db
-      .insert(schema.users)
-      .values({
-        name: "Ben",
-        email: "ben@example.com",
-        role: schema.UserRole.Student,
-      })
-      .returning()
-      .get();
+    const otherStudent = createUser(db, "Ben");
 
     expect(
       await deleteComment(
@@ -635,15 +610,7 @@ async function postAs(authorId: number, parentId: number | null, body: string) {
 }
 
 function addLearner(name: string) {
-  return db
-    .insert(schema.users)
-    .values({
-      name,
-      email: `${name.toLowerCase()}@example.com`,
-      role: schema.UserRole.Student,
-    })
-    .returning()
-    .get();
+  return createUser(db, name);
 }
 
 function sentOf<K extends NotificationKind>(kind: K) {

@@ -1,6 +1,5 @@
-import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { and, desc, eq } from "drizzle-orm";
-import * as schema from "~/db/schema";
+import type { Db } from "~/db";
 import { courses, lessons, modules, notes } from "~/db/schema";
 
 // ─── Notes ───
@@ -13,8 +12,6 @@ import { courses, lessons, modules, notes } from "~/db/schema";
 //
 // Every function takes the database first, so tests can hand in an in-memory
 // one.
-
-export type Db = BetterSQLite3Database<typeof schema>;
 
 export const MAX_NOTE_LENGTH = 2000;
 
