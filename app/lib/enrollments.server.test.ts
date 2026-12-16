@@ -241,6 +241,24 @@ describe("claimSeat", () => {
     ).toMatchObject({ text: "claimed a Seat. 0 Unclaimed Seats left" });
   });
 
+  it("counts only Seats that can still be claimed as Unclaimed Seats left", () => {
+    db.insert(schema.coupons)
+      .values({
+        teamId: seat("SEAT-A").teamId,
+        courseId: base.course.id,
+        code: "SEAT-REFUNDED",
+        purchaseId: purchase.id,
+        refundedAt: NOW.toISOString(),
+      })
+      .run();
+
+    claimSeat(db, "SEAT-A", base.user.id, "RO", NOW);
+
+    expect(
+      outbox().find((row) => row.kind === NotificationKind.SeatClaimed)
+    ).toMatchObject({ text: "claimed a Seat. 1 Unclaimed Seat left" });
+  });
+
   it("notifies nobody when the claim is refused", () => {
     claimSeat(db, "SEAT-A", base.user.id, "DE", NOW);
 
@@ -250,7 +268,7 @@ describe("claimSeat", () => {
   it("refuses a code that does not exist", () => {
     expect(claimSeat(db, "NOPE", base.user.id, "RO", NOW)).toEqual({
       ok: false,
-      error: "Coupon not found",
+      error: "Seat not found",
     });
   });
 
@@ -259,7 +277,7 @@ describe("claimSeat", () => {
 
     expect(claimSeat(db, "SEAT-A", base.instructor.id, "RO", NOW)).toEqual({
       ok: false,
-      error: "Coupon has already been redeemed",
+      error: "This Seat has already been claimed",
     });
   });
 
@@ -307,8 +325,7 @@ describe("claimSeat", () => {
   it("refuses a Student in a different country from the buyer", () => {
     expect(claimSeat(db, "SEAT-A", base.user.id, "DE", NOW)).toEqual({
       ok: false,
-      error:
-        "This coupon can only be redeemed from the same country as the purchaser",
+      error: "This Seat can only be claimed from the same country as the buyer",
     });
   });
 

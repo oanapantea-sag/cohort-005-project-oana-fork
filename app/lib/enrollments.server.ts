@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Db, Tx } from "~/db";
 import {
   coupons,
@@ -141,11 +141,11 @@ export function claimSeat(
   return db.transaction((tx): ClaimSeatResult => {
     const seat = tx.select().from(coupons).where(eq(coupons.code, code)).get();
     if (!seat) {
-      return { ok: false, error: "Coupon not found" };
+      return { ok: false, error: "Seat not found" };
     }
 
     if (seat.redeemedByUserId !== null) {
-      return { ok: false, error: "Coupon has already been redeemed" };
+      return { ok: false, error: "This Seat has already been claimed" };
     }
 
     const availability = getSeatAvailability(tx, seat);
@@ -170,7 +170,7 @@ export function claimSeat(
       return {
         ok: false,
         error:
-          "This coupon can only be redeemed from the same country as the purchaser",
+          "This Seat can only be claimed from the same country as the buyer",
       };
     }
 
@@ -216,15 +216,11 @@ function queueSeatClaimedNotification(
     .get();
 
   const unclaimed = tx
-    .select({ id: coupons.id })
+    .select()
     .from(coupons)
-    .where(
-      and(
-        eq(coupons.purchaseId, teamLicence.id),
-        isNull(coupons.redeemedByUserId)
-      )
-    )
-    .all().length;
+    .where(eq(coupons.purchaseId, teamLicence.id))
+    .all()
+    .filter((other) => getSeatAvailability(tx, other) === "available").length;
 
   queueNotifications(
     tx,
