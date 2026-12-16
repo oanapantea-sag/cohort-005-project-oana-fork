@@ -11,7 +11,14 @@ import {
   editComment,
 } from "~/lib/comments.server";
 import { isBookmarked, toggleBookmark } from "~/lib/bookmarks.server";
-import { getNote, MAX_NOTE_LENGTH, saveNote } from "~/lib/notes.server";
+import {
+  getNote,
+  MAX_NOTE_LENGTH,
+  NOTE_TOO_LONG,
+  saveNote,
+  type Note,
+  type SaveNoteResult,
+} from "~/lib/notes.server";
 import { defaultNotifications } from "~/lib/notifications.server";
 import {
   CommentThread,
@@ -709,11 +716,15 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
   // The Student's own Bookmark and Note on this Lesson. Both follow the same
   // content-access bar as the discussion; a signed-out visitor gets neither.
-  const canSave = !!currentUserId && canViewContent;
+  const canBookmarkAndNote = !!currentUserId && canViewContent;
   const bookmarked =
-    currentUserId && canSave ? isBookmarked(db, currentUserId, lessonId) : false;
+    currentUserId && canBookmarkAndNote
+      ? isBookmarked(db, currentUserId, lessonId)
+      : false;
   const note =
-    currentUserId && canSave ? getNote(db, currentUserId, lessonId) ?? null : null;
+    currentUserId && canBookmarkAndNote
+      ? (getNote(db, currentUserId, lessonId) ?? null)
+      : null;
 
   // Render lesson content from Markdown to HTML server-side
   const contentHtml = lesson.content
@@ -809,7 +820,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     canViewContent,
     canModerate: access.isStaff,
     instructorName: instructor?.name ?? "your instructor",
-    canSave,
+    canBookmarkAndNote,
     bookmarked,
     note,
   };
@@ -922,10 +933,7 @@ export async function action({ params, request }: Route.ActionArgs) {
 
     const parsed = parseFormData(formData, saveNoteSchema);
     if (!parsed.success) {
-      return {
-        ok: false,
-        error: `A note can be at most ${MAX_NOTE_LENGTH.toLocaleString("en-US")} characters.`,
-      };
+      return { ok: false, error: NOTE_TOO_LONG };
     }
 
     return saveNote(db, currentUserId, lessonId, parsed.data.body, new Date());
@@ -1017,7 +1025,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
     canViewContent,
     canModerate,
     instructorName,
-    canSave,
+    canBookmarkAndNote,
     bookmarked,
     note,
   } = loaderData;
@@ -1128,7 +1136,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
                 {formatDuration(lesson.durationMinutes, true, false, false)}
               </div>
             )}
-            {canSave && <BookmarkToggle bookmarked={bookmarked} />}
+            {canBookmarkAndNote && <BookmarkToggle bookmarked={bookmarked} />}
             {lesson.githubRepoUrl && (
               <a
                 href={lesson.githubRepoUrl}
@@ -1159,7 +1167,7 @@ export default function LessonViewer({ loaderData }: Route.ComponentProps) {
           )}
 
           {/* The Student's private Note, under the video */}
-          {canSave && <LessonNote note={note} />}
+          {canBookmarkAndNote && <LessonNote note={note} />}
 
           {/* Lesson Content */}
           {contentHtml && (
@@ -1317,14 +1325,8 @@ function BookmarkToggle({ bookmarked }: { bookmarked: boolean }) {
   );
 }
 
-function LessonNote({
-  note,
-}: {
-  note: { body: string; updatedAt: string } | null;
-}) {
-  const fetcher = useFetcher<
-    { ok: true } | { ok: false; error: string }
-  >();
+function LessonNote({ note }: { note: Note | null }) {
+  const fetcher = useFetcher<SaveNoteResult>();
   const isSaving = fetcher.state !== "idle";
   const error =
     fetcher.data && !fetcher.data.ok ? fetcher.data.error : undefined;
@@ -1352,7 +1354,7 @@ function LessonNote({
               {isSaving ? "Saving..." : "Save note"}
             </Button>
             {error && <span className="text-sm text-red-600">{error}</span>}
-            {!error && note && (
+            {note && (
               <span
                 suppressHydrationWarning
                 className="text-xs text-muted-foreground"

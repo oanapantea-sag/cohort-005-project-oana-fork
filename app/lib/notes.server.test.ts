@@ -57,6 +57,18 @@ describe("saving a Note", () => {
     expect(listNotes(db, base.user.id)).toHaveLength(1);
   });
 
+  it("never leaves a Student with two Notes on one Lesson", () => {
+    saveNote(db, base.user.id, lessonIds[0], "First thought", NOW);
+
+    expect(() =>
+      db
+        .insert(schema.notes)
+        .values({ userId: base.user.id, lessonId: lessonIds[0], body: "Second" })
+        .run()
+    ).toThrow(/UNIQUE/);
+    expect(listNotes(db, base.user.id)).toHaveLength(1);
+  });
+
   it("keeps the created time when saved again", () => {
     saveNote(db, base.user.id, lessonIds[0], "First thought", NOW);
     saveNote(db, base.user.id, lessonIds[0], "Second thought", LATER);

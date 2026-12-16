@@ -18,6 +18,10 @@ export type Db = BetterSQLite3Database<typeof schema>;
 
 export const MAX_NOTE_LENGTH = 2000;
 
+export const NOTE_TOO_LONG = `A note can be at most ${MAX_NOTE_LENGTH.toLocaleString("en-US")} characters.`;
+
+export type Note = { body: string; updatedAt: string };
+
 export function getNote(db: Db, userId: number, lessonId: number) {
   return db
     .select({ body: notes.body, updatedAt: notes.updatedAt })
@@ -27,7 +31,7 @@ export function getNote(db: Db, userId: number, lessonId: number) {
 }
 
 export type SaveNoteResult =
-  | { ok: true; note: { body: string; updatedAt: string } | null }
+  | { ok: true; note: Note | null }
   | { ok: false; error: string };
 
 /**
@@ -45,10 +49,7 @@ export function saveNote(
   const trimmed = body.trim();
 
   if (trimmed.length > MAX_NOTE_LENGTH) {
-    return {
-      ok: false,
-      error: `A note can be at most ${MAX_NOTE_LENGTH.toLocaleString("en-US")} characters.`,
-    };
+    return { ok: false, error: NOTE_TOO_LONG };
   }
 
   if (trimmed.length === 0) {
