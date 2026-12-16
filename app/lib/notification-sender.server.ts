@@ -85,15 +85,53 @@ function markSent(db: Db, row: OutboxRow, now: Date) {
     .run();
 }
 
-/** A failed attempt. The row stays pending, so the next pass retries it. */
-function recordFailure(db: Db, row: OutboxRow, error: unknown) {
+// ─── Retrying ───
+
+/** After this many failed attempts a row is marked failed and kept. */
+export const MAX_ATTEMPTS = 10;
+
+const FIRST_RETRY_MS = 30_000;
+const LONGEST_RETRY_MS = 60 * 60 * 1000;
+
+/** 30 s after the first failure, doubling each time, capped at 1 h. */
+function retryDelayMs(failedAttempts: number): number {
+  return Math.min(
+    FIRST_RETRY_MS * 2 ** (failedAttempts - 1),
+    LONGEST_RETRY_MS
+  );
+}
+
+/**
+ * A failed attempt. The row stays pending until the backoff has passed, then
+ * the next pass retries it. After the last attempt it is marked failed, logged
+ * and kept.
+ */
+function recordFailure(db: Db, row: OutboxRow, error: unknown, now: Date) {
+  const attempts = row.attempts + 1;
+  const lastError = error instanceof Error ? error.message : String(error);
+  const givingUp = attempts >= MAX_ATTEMPTS;
+
   db.update(notificationOutbox)
     .set({
-      attempts: row.attempts + 1,
-      lastError: error instanceof Error ? error.message : String(error),
+      attempts,
+      lastError,
+      ...(givingUp
+        ? { status: NotificationStatus.Failed }
+        : {
+            nextAttemptAt: new Date(
+              now.getTime() + retryDelayMs(attempts)
+            ).toISOString(),
+          }),
     })
     .where(eq(notificationOutbox.id, row.id))
     .run();
+
+  if (givingUp) {
+    console.error(
+      `[notifications] gave up sending after ${attempts} attempts`,
+      { kind: row.kind, recipientId: row.recipientId, lastError }
+    );
+  }
 }
 
 /**
@@ -122,7 +160,7 @@ export async function sendPendingNotifications(
       await transport.send(toOutgoingNotification(db, row));
       markSent(db, row, now);
     } catch (error) {
-      recordFailure(db, row, error);
+      recordFailure(db, row, error, now);
     }
   }
 }

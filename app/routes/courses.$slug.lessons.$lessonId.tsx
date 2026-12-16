@@ -11,6 +11,7 @@ import {
 } from "~/components/comment-thread";
 import { MIN_COMMENT_LENGTH, MAX_COMMENT_LENGTH } from "~/lib/comments";
 import { createComment } from "~/lib/comments.server";
+import { nudgeNotificationLoop } from "~/lib/notification-loop.server";
 import { db } from "~/db";
 import {
   categories,
@@ -875,6 +876,7 @@ export async function action({ params, request }: Route.ActionArgs) {
           parsed.data.parentId ?? null,
           parsed.data.body
         );
+        nudgeNotificationLoop();
         return { ok: true };
       }
 

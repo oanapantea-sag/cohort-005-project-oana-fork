@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { Db } from "~/db";
-import { courseRatings, courses } from "~/db/schema";
+import { courseRatings, courses, NotificationKind, users } from "~/db/schema";
+import { queueNotifications } from "~/lib/notifications.server";
 import { MAX_RATING, MIN_RATING } from "~/lib/ratings";
 
 // ─── Ratings ───
@@ -14,13 +15,16 @@ type CourseRating = typeof courseRatings.$inferSelect;
 
 /**
  * Records a Student's rating of a course, or changes the one they already
- * gave. Throws an Error with a user-facing message when the rating is refused.
+ * gave. A course's first rating tells its Instructor; a later or changed
+ * rating tells nobody. Throws an Error with a user-facing message when the
+ * rating is refused.
  */
 export function rateCourse(
   db: Db,
   userId: number,
   courseId: number,
-  rating: number
+  rating: number,
+  now: Date
 ): CourseRating {
   if (!Number.isInteger(rating) || rating < MIN_RATING || rating > MAX_RATING) {
     throw new Error(
@@ -30,7 +34,11 @@ export function rateCourse(
 
   return db.transaction((tx) => {
     const course = tx
-      .select({ id: courses.id })
+      .select({
+        id: courses.id,
+        title: courses.title,
+        instructorId: courses.instructorId,
+      })
       .from(courses)
       .where(eq(courses.id, courseId))
       .get();
@@ -52,16 +60,49 @@ export function rateCourse(
     if (existing) {
       return tx
         .update(courseRatings)
-        .set({ rating, updatedAt: new Date().toISOString() })
+        .set({ rating, updatedAt: now.toISOString() })
         .where(eq(courseRatings.id, existing.id))
         .returning()
         .get();
     }
 
-    return tx
+    const isFirstRating = !tx
+      .select({ id: courseRatings.id })
+      .from(courseRatings)
+      .where(eq(courseRatings.courseId, courseId))
+      .get();
+
+    const created = tx
       .insert(courseRatings)
       .values({ userId, courseId, rating })
       .returning()
       .get();
+
+    if (isFirstRating) {
+      const student = tx
+        .select({ name: users.name })
+        .from(users)
+        .where(eq(users.id, userId))
+        .get();
+
+      queueNotifications(
+        tx,
+        [
+          {
+            kind: NotificationKind.FirstRating,
+            eventKey: `first_rating:${courseId}`,
+            recipientId: course.instructorId,
+            actorId: userId,
+            actorName: student?.name ?? "A Student",
+            text: `gave your course its first rating: ${rating} ${rating === 1 ? "star" : "stars"}`,
+            courseTitle: course.title,
+            url: `/instructor/${courseId}`,
+          },
+        ],
+        now
+      );
+    }
+
+    return created;
   });
 }
